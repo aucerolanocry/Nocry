@@ -500,9 +500,18 @@ async function extrasRoute(req, env, ip) {
     return json({ ok: false, reason: "bad" }, 400);
   }
   const now = Date.now();
-  // confere o limite de erros e a key AO MESMO TEMPO (antes era um depois do outro: cada ida ao banco atrasava a IA e a voz)
-  const [muitos, a] = await Promise.all([tooMany(env, ip, now), appAuth(env, b, ip, now)]);
-  if (muitos) return json({ ok: false, reason: "limit" }, 429);
+  // key de dono: confere o limite de erros e a key AO MESMO TEMPO (cada ida ao banco atrasava a IA e a voz).
+  // As outras keys continuam do jeito de antes (um depois do outro) até o dono mandar lançar pra todo mundo.
+  const pareceDono = ownerKey(env) !== "" && normKey(b.key) === ownerKey(env);
+  let a;
+  if (pareceDono) {
+    const [muitos, aa] = await Promise.all([tooMany(env, ip, now), appAuth(env, b, ip, now)]);
+    if (muitos) return json({ ok: false, reason: "limit" }, 429);
+    a = aa;
+  } else {
+    if (await tooMany(env, ip, now)) return json({ ok: false, reason: "limit" }, 429);
+    a = await appAuth(env, b, ip, now);
+  }
   if (a.erro) return a.erro;
   const key = a.rec.key, dev = a.dev, op = String(b.op || "");
 
@@ -541,9 +550,13 @@ async function extrasRoute(req, env, ip) {
       await env.DB.prepare("CREATE TABLE IF NOT EXISTS ia_uso (key TEXT NOT NULL, dia TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, dia))").run();
       iaTabelaOk = true;
     }
-    // o limite do dia é conferido enquanto a IA já está pensando (não espera mais uma ida ao banco antes de começar)
+    // dono: o limite do dia é conferido enquanto a IA já está pensando (não espera mais uma ida ao banco antes de começar)
     const usoIaP = env.DB.prepare("SELECT n FROM ia_uso WHERE key = ? AND dia = ?").bind(key, dia).first().catch(() => null);
     const limite = a.rec.role === "owner" ? 400 : Number(env.IA_LIMITE_DIA || 40);
+    if (!a.owner) {
+      const uso0 = await usoIaP;
+      if (uso0 && uso0.n >= limite) return json({ ok: false, reason: "ia_limite" });
+    }
     // a contagem é gravada enquanto a IA já está pensando (não faz a pessoa esperar mais uma ida ao banco)
     const gravaIa = env.DB.prepare("INSERT INTO ia_uso (key, dia, n) VALUES (?, ?, 1) ON CONFLICT (key, dia) DO UPDATE SET n = n + 1").bind(key, dia).run().catch(() => {});
     if (CTX && CTX.waitUntil) CTX.waitUntil(gravaIa); else await gravaIa;
@@ -593,9 +606,11 @@ async function extrasRoute(req, env, ip) {
     let txt = "", fonte = "";
     // os que foram pulados e por quê: vai junto do nome de quem respondeu, pra aparecer no log do app
     const pulos = [];
+    // dono: um serviço sem cota do DIA fica 1 hora de lado (não perde tempo tentando a cada pedido)
+    const parado = (n) => descansando(n) || (a.owner && semCotaHoje(n));
     const tentar = async (nome, max, fn) => {
       if (txt) return;
-      if (descansando(nome)) { pulos.push(nome + " descansando (" + (motivoFrio[nome] || "?") + ")"); return; }
+      if (parado(nome)) { pulos.push(nome + " descansando (" + (motivoFrio[nome] || "?") + ")"); return; }
       const ms = Math.min(max, prazo - Date.now());
       if (ms < 2500) return;
       const t0 = Date.now();
@@ -618,7 +633,7 @@ async function extrasRoute(req, env, ip) {
     const tentarJuntos = (lista, atraso) => new Promise((resolve) => {
       if (txt) return resolve();
       const vivos = lista.filter((x) => {
-        if (descansando(x[0])) { pulos.push(x[0] + " descansando (" + (motivoFrio[x[0]] || "?") + ")"); return false; }
+        if (parado(x[0])) { pulos.push(x[0] + " descansando (" + (motivoFrio[x[0]] || "?") + ")"); return false; }
         return true;
       });
       let i = 0, pendentes = 0, acabou = false, timer = null;
@@ -665,7 +680,7 @@ async function extrasRoute(req, env, ip) {
     if (env.GEMINI_API_KEY) await tentarJuntos([
       ["gemini", 12000, (ms) => pensarGemini(env, "gemini", env.IA_MODELO_GEMINI || "gemini-flash-latest", sistema, msgs, img, ms)],
       ["gemini-lite", 12000, (ms) => pensarGemini(env, "gemini-lite", env.IA_MODELO_GEMINI_LITE || "gemini-flash-lite-latest", sistema, msgs, img, ms)],
-    ].concat(env.GROQ_API_KEY && !img ? [["groq", 10000, (ms) => pensarGroq(env, "groq", env.IA_MODELO_GROQ || "openai/gpt-oss-120b", sistema, msgs, ms)]] : []), 1500);
+    ].concat(a.owner && env.GROQ_API_KEY && !img ? [["groq", 10000, (ms) => pensarGroq(env, "groq", env.IA_MODELO_GROQ || "openai/gpt-oss-120b", sistema, msgs, ms)]] : []), a.owner ? 1500 : 3000);
     if (env.GROQ_API_KEY && !img) {
       await tentar("groq", 10000, (ms) => pensarGroq(env, "groq", env.IA_MODELO_GROQ || "openai/gpt-oss-120b", sistema, msgs, ms));
       await tentar("groq-leve", 8000, (ms) => pensarGroq(env, "groq-leve", env.IA_MODELO_GROQ_LEVE || "openai/gpt-oss-20b", sistema, msgs, ms));
@@ -751,13 +766,21 @@ async function extrasRoute(req, env, ip) {
     const texto = clean(b.texto, 600).trim();
     if (!texto) return json({ ok: false, reason: "vazio" });
     const dia = new Date(now).toISOString().slice(0, 10);
-    if (!vozTabelaOk) {
-      await env.DB.prepare("CREATE TABLE IF NOT EXISTS voz_uso (key TEXT NOT NULL, dia TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, dia))").run();
-      vozTabelaOk = true;
-    }
-    // confere o limite do dia enquanto a ElevenLabs já está falando (antes eram 3 idas ao banco ANTES de começar a voz)
-    const usoP = env.DB.prepare("SELECT n FROM voz_uso WHERE key = ? AND dia = ?").bind(key, dia).first().catch(() => null);
     const limite = a.rec.role === "owner" ? Number(env.VOZ_LIMITE_DONO || 6000) : Number(env.VOZ_LIMITE_DIA || 800);
+    let usoP = null;
+    if (a.owner) {
+      // dono: confere o limite do dia enquanto a ElevenLabs já está falando (antes eram 3 idas ao banco ANTES da voz)
+      if (!vozTabelaOk) {
+        await env.DB.prepare("CREATE TABLE IF NOT EXISTS voz_uso (key TEXT NOT NULL, dia TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, dia))").run();
+        vozTabelaOk = true;
+      }
+      usoP = env.DB.prepare("SELECT n FROM voz_uso WHERE key = ? AND dia = ?").bind(key, dia).first().catch(() => null);
+    } else {
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS voz_uso (key TEXT NOT NULL, dia TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, dia))").run();
+      const uso0 = await env.DB.prepare("SELECT n FROM voz_uso WHERE key = ? AND dia = ?").bind(key, dia).first();
+      if (uso0 && uso0.n + texto.length > limite) return json({ ok: false, reason: "voz_limite" });
+      await env.DB.prepare("INSERT INTO voz_uso (key, dia, n) VALUES (?, ?, ?) ON CONFLICT (key, dia) DO UPDATE SET n = n + ?").bind(key, dia, texto.length, texto.length).run();
+    }
     let r;
     try {
       r = await falarEleven(env, vozId, texto);
@@ -782,10 +805,12 @@ async function extrasRoute(req, env, ip) {
       if (r.status === 404 || r.status === 400) { try { await env.DB.prepare("DELETE FROM ia_cfg WHERE k = 'voz_id'").run(); } catch (e) {} }
       return json({ ok: false, reason: "voz_erro", status: r.status });
     }
-    const uso = await usoP;
-    if (uso && uso.n + texto.length > limite) return json({ ok: false, reason: "voz_limite" });
-    const gravaVoz = env.DB.prepare("INSERT INTO voz_uso (key, dia, n) VALUES (?, ?, ?) ON CONFLICT (key, dia) DO UPDATE SET n = n + ?").bind(key, dia, texto.length, texto.length).run().catch(() => {});
-    if (CTX && CTX.waitUntil) CTX.waitUntil(gravaVoz); else await gravaVoz;
+    if (usoP) {
+      const uso = await usoP;
+      if (uso && uso.n + texto.length > limite) return json({ ok: false, reason: "voz_limite" });
+      const gravaVoz = env.DB.prepare("INSERT INTO voz_uso (key, dia, n) VALUES (?, ?, ?) ON CONFLICT (key, dia) DO UPDATE SET n = n + ?").bind(key, dia, texto.length, texto.length).run().catch(() => {});
+      if (CTX && CTX.waitUntil) CTX.waitUntil(gravaVoz); else await gravaVoz;
+    }
     const bytes = new Uint8Array(await r.arrayBuffer());
     let bin = "";
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
@@ -1399,6 +1424,9 @@ const frio = {};
 /** o último motivo de cada serviço ter falhado (só o código e o começo do aviso, nunca chave) */
 const motivoFrio = {};
 function descansando(nome) { return (frio[nome] || 0) > Date.now(); }
+/** serviço que avisou "acabou a cota do dia": até quando deixar de lado (só vale pro dono, por enquanto) */
+const frioDia = {};
+function semCotaHoje(nome) { return (frioDia[nome] || 0) > Date.now(); }
 function descansa(nome, ms) { frio[nome] = Math.max(frio[nome] || 0, Date.now() + ms); }
 
 async function comPrazo(ms, fn) {
@@ -1413,11 +1441,11 @@ async function respostaRuim(nome, r) {
   try { tudo = (await r.text()).replace(/\s+/g, " ").slice(0, 6000); } catch (e) {}
   const det = tudo.slice(0, 400);
   const ra = Number(r.headers.get("retry-after")) || 0;
-  // cota do DIA acabou (ou o modelo não tem cota grátis): não volta em 1 minuto. Descansa 1 hora pra não gastar
-  // tempo tentando a cada pedido (o log do app mostrava o Gemini pulado toda vez). Cota por minuto: espera o que ele pedir.
+  // cota do DIA acabou (ou o modelo não tem cota grátis): não volta em 1 minuto. Pro dono, fica 1 hora de lado
+  // pra não gastar tempo tentando a cada pedido (o log do app mostrava o Gemini pulado toda vez).
   const porDia = /PerDay|per[ _]day|limit: 0\b/i.test(tudo);
-  const espera = Number((tudo.match(/"retryDelay": ?"(\d+)/) || [])[1]) || 0;
-  const pausa = r.status === 429 ? (porDia ? 3600 : Math.min(3600, Math.max(20, espera || ra || 60))) * 1000
+  if (r.status === 429 && porDia) frioDia[nome] = Date.now() + 3600 * 1000;
+  const pausa = r.status === 429 ? Math.min(3600, Math.max(20, ra || 60)) * 1000
     : (r.status === 401 || r.status === 403) ? 600000
     : r.status >= 500 ? 20000 : 0;
   if (pausa) descansa(nome, pausa);
