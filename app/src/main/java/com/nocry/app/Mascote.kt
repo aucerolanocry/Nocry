@@ -20,21 +20,13 @@ object Mascote {
 
     private val cache = HashMap<Cara, Bitmap>()
 
-    // rosto dela: "perfil" = a sua foto de perfil (o dono pediu na 1.0.153), "nocry" = a carinha do NOCRY.
-    // Sem escolha: a sua foto, se você trocou a foto de perfil. Dá pra trocar em Ajustes da IA
-    private var personalizadaVer = -1
-    private var personalizadaVal = false
-    private fun temFotoPropria(c: Context): Boolean {
-        if (personalizadaVer != Perfil.versao) { personalizadaVal = Perfil.personalizada(c); personalizadaVer = Perfil.versao }
-        return personalizadaVal
-    }
+    // rosto dela: "perfil" = a foto de perfil (a sua ou a padrão do NOCRY), "nocry" = a carinha antiga dela (desenho de anime).
+    // Já vem na foto de perfil (o dono pediu na 1.0.154). Dá pra trocar em Ajustes da IA › Rosto da IA.
+    // Chave nova: a escolha da 1.0.153 (que só usava a foto se você tivesse trocado) não vale mais
     @Volatile private var escolhaVer = 0
-    fun usaPerfil(c: Context): Boolean = when (Prefs.extraTxt("ia_rosto")) {
-        "perfil" -> true
-        "nocry" -> false
-        else -> temFotoPropria(c)
-    }
-    fun trocaRosto(perfil: Boolean) { Prefs.extraTxt("ia_rosto", if (perfil) "perfil" else "nocry"); escolhaVer++ }
+    @Suppress("UNUSED_PARAMETER")
+    fun usaPerfil(c: Context): Boolean = Prefs.extraTxt("ia_rosto2") != "nocry"
+    fun trocaRosto(perfil: Boolean) { Prefs.extraTxt("ia_rosto2", if (perfil) "perfil" else "nocry"); escolhaVer++ }
     /** muda quando o rosto muda (troca de foto ou de escolha): quem guardou a foto no tamanho refaz */
     fun versao(c: Context): Int = if (usaPerfil(c)) 100000 + Perfil.versao * 10 + escolhaVer else escolhaVer
 
