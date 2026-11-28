@@ -22,14 +22,14 @@ W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); LARG=${W%x*}; ALT=${
 X=$((LARG/2)); Y1=$((ALT*78/100)); Y2=$((ALT*28/100))
 
 FONTE=bigs   # a fonte que o dono usa (condensada): o caso mais apertado
-INICIO=""; ESTILO=""; COR=""; TEMA=""; IA=""
+INICIO=""; ESTILO=""; COR=""; TEMA=""; IA=""; BOLA=""
 shot() { # nome tela [aba] [demo]
   local nome=$1 tela=$2 aba=${3:-0} demo=${4:-false}
   # TELAS="01_inicio 15_estudio": tira só essas (prévia rápida)
   if [ -n "${TELAS:-}" ] && ! echo " $TELAS " | grep -q " $nome "; then return; fi
   adb shell am force-stop $PKG
   adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
-  adb shell am start -n $PKG/$ACT --es tela "$tela" --ei aba "$aba" --ez demo "$demo" --es fonte "$FONTE" ${INICIO:+--es inicio $INICIO} ${ESTILO:+--es estilo $ESTILO} ${COR:+--es cor $COR} ${TEMA:+--es tema $TEMA} ${IA:+--es ia $IA} ${PERFIL:+--es perfil $PERFIL} ${PEDIDO:+--es pedido "'$PEDIDO'"} ${GLOW:+--ez glow true} >/dev/null
+  adb shell am start -n $PKG/$ACT --es tela "$tela" --ei aba "$aba" --ez demo "$demo" --es fonte "$FONTE" ${INICIO:+--es inicio $INICIO} ${ESTILO:+--es estilo $ESTILO} ${COR:+--es cor $COR} ${TEMA:+--es tema $TEMA} ${IA:+--es ia $IA} ${BOLA:+--es bola $BOLA} ${PERFIL:+--es perfil $PERFIL} ${PEDIDO:+--es pedido "'$PEDIDO'"} ${GLOW:+--ez glow true} >/dev/null
   sleep 7
   adb exec-out screencap -p > "$OUT/cru/${nome}_1.png"
   for i in 2 3 4 5; do
@@ -57,7 +57,7 @@ video() { # nome estilo [tela]
   if [ -n "${TELAS:-}" ] && ! echo " $TELAS " | grep -q " $nome "; then return; fi
   anim 1
   adb shell am force-stop $PKG
-  adb shell am start -n $PKG/$ACT --es tela "$tela" --es fonte "$FONTE" ${est:+--es estilo $est} ${TEMA:+--es tema $TEMA} ${IA:+--es ia $IA} ${PEDIDO:+--es pedido "'$PEDIDO'"} ${GLOW:+--ez glow true} >/dev/null
+  adb shell am start -n $PKG/$ACT --es tela "$tela" --es fonte "$FONTE" ${est:+--es estilo $est} ${TEMA:+--es tema $TEMA} ${IA:+--es ia $IA} ${BOLA:+--es bola $BOLA --ez bolademo true} ${PEDIDO:+--es pedido "'$PEDIDO'"} ${GLOW:+--ez glow true} >/dev/null
   sleep 7
   adb shell rm -f /sdcard/v.mp4
   adb shell screenrecord --time-limit 26 --bit-rate 5000000 /sdcard/v.mp4 &
@@ -177,6 +177,10 @@ TEMA=t_sangue; shot 20_ia_sangue ia; TEMA=""; shot 20_ia ia
 # catálogo de formatos de botão (só prévia): o dono escolhe pelo número
 shot 10_catalogo catalogo
 video 10_catalogo_video "" catalogo
+# IA como bolinha na barra de baixo, tipo Siri (prévia): A rosto saltado, B bolha saltada, C rosto na barra, D bolha na barra
+for b in A B C D; do BOLA=$b; TEMA=t_toxico; shot 80_bola_${b} home; TEMA=vidro; shot 80_bola_${b}_vidro home; done
+TEMA=t_toxico; for b in A B C D; do BOLA=$b; video 81_bola_${b}_video "" home; done
+BOLA=""; TEMA=""
 # IA arrumada pra QUALQUER tema (prévia "A"): a tela de hoje pra comparar e a nova em vários temas, vazia e com um pedido
 TEMA=vidro; shot 69_ia_hoje ia; TEMA=""
 IA=A

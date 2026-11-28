@@ -120,6 +120,9 @@ class MainActivity : Activity() {
     private lateinit var marcaTopo: View
     private lateinit var conteudo: FrameLayout
     private lateinit var nav: LinearLayout
+    /** prévia: a IA como bolinha na barra de baixo. "A" rosto saltado, "B" bolha saltada, "C" rosto na barra, "D" bolha na barra */
+    private var bolaIA = ""
+    private var bolaDemo = false
     private val h = Handler(Looper.getMainLooper())
     private val conectando = AtomicBoolean(false)
     private var gate = false
@@ -234,6 +237,8 @@ class MainActivity : Activity() {
                 Prefs.extraTxt("inicio_estilo", intent?.getStringExtra("inicio") ?: "")
                 Ui.estiloBt = intent?.getStringExtra("estilo") ?: ""
                 IaPrevia.estilo = intent?.getStringExtra("ia") ?: ""
+                bolaIA = intent?.getStringExtra("bola")?.takeIf { it in listOf("A", "B", "C", "D") } ?: ""
+                bolaDemo = intent?.getBooleanExtra("bolademo", false) == true
                 IntroTop1.lento = intent?.getStringExtra("lento")?.toFloatOrNull() ?: 1f
                 intent?.getStringExtra("tema")?.let { Temas.aplica(Temas.get(it)); bg.aplica() }
                 intent?.getStringExtra("perfil")?.let { Rank.estilo = it }
@@ -410,10 +415,30 @@ class MainActivity : Activity() {
             }
             Ui.clique(item) { irAba(i) }
             r.addView(item, LinearLayout.LayoutParams(0, Ui.dp(this, 46), if (on) 2.3f else 1f))
+            if (i == 1 && bolaIA.isNotEmpty()) r.addView(bolaNav(), LinearLayout.LayoutParams(Ui.dp(this, if (bolaSaltada()) 66 else 50), Ui.dp(this, 46)))
         }
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        lp.setMargins(m, Ui.dp(this, 4), m, Ui.dp(this, 10))
+        // bolinha saltada: sobra espaço em cima pra ela sair da barra
+        lp.setMargins(m, Ui.dp(this, if (bolaSaltada()) 22 else 4), m, Ui.dp(this, 10))
+        if (bolaSaltada()) { r.clipChildren = false; r.clipToPadding = false; nav.clipChildren = false }
         nav.addView(r, lp)
+    }
+
+    private fun bolaSaltada() = bolaIA == "A" || bolaIA == "B"
+
+    /** prévia: a bolinha da IA no meio da barra (depois da Conexão). Toque abre a IA, segurar = ela começa a ouvir */
+    private fun bolaNav(): View {
+        val slot = FrameLayout(this)
+        slot.clipChildren = false
+        val siri = bolaIA == "B" || bolaIA == "D"
+        val b = IaBola(this, siri)
+        b.demo = bolaDemo
+        b.contentDescription = "IA: toque pra abrir, segure pra falar"
+        Ui.clique(b) { abre(AssistenteScreen(this)) }
+        b.setOnLongClickListener { SessaoIA.alternar(this) { abre(AssistenteScreen(this)) }; true }
+        val tam = Ui.dp(this, if (bolaSaltada()) 64 else 46)
+        slot.addView(b, FrameLayout.LayoutParams(tam, tam, Gravity.CENTER).also { if (bolaSaltada()) it.bottomMargin = Ui.dp(this, 26) })
+        return slot
     }
 
     /** troca de aba: volta pra raiz da aba escolhida */
