@@ -416,11 +416,11 @@ class MainActivity : Activity() {
             }
             Ui.clique(item) { irAba(i) }
             r.addView(item, LinearLayout.LayoutParams(0, Ui.dp(this, 46), if (on) 2.3f else 1f))
-            if (i == 1 && bolaIA.isNotEmpty()) r.addView(bolaNav(), LinearLayout.LayoutParams(Ui.dp(this, if (bolaSaltada()) 66 else 50), Ui.dp(this, 46)))
+            if (i == 1 && bolaIA.isNotEmpty()) r.addView(bolaNav(), LinearLayout.LayoutParams(Ui.dp(this, if (bolaSaltada()) 76 else 54), Ui.dp(this, 46)))
         }
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         // bolinha saltada: sobra espaço em cima pra ela sair da barra
-        lp.setMargins(m, Ui.dp(this, if (bolaSaltada()) 22 else 4), m, Ui.dp(this, 10))
+        lp.setMargins(m, Ui.dp(this, if (bolaSaltada()) 27 else 4), m, Ui.dp(this, 10))
         if (bolaSaltada()) { r.clipChildren = false; r.clipToPadding = false; nav.clipChildren = false }
         nav.addView(r, lp)
         // a parte da bolinha que sai pra cima da barra também responde ao toque
@@ -451,7 +451,8 @@ class MainActivity : Activity() {
         // já está na tela da IA: não abre outra por cima
         Ui.clique(b) { if (pilha.lastOrNull() !is AssistenteScreen) abre(AssistenteScreen(this)) }
         b.setOnLongClickListener { SessaoIA.alternar(this) { abre(AssistenteScreen(this)) }; true }
-        val tam = Ui.dp(this, if (bolaSaltada()) 64 else 46)
+        // um pouco maior a pedido do dono (1.0.158): 64 → 74
+        val tam = Ui.dp(this, if (bolaSaltada()) 74 else 50)
         slot.addView(b, FrameLayout.LayoutParams(tam, tam, Gravity.CENTER).also { if (bolaSaltada()) it.bottomMargin = Ui.dp(this, 26) })
         return slot
     }
