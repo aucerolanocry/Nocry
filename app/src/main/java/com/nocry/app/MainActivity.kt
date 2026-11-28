@@ -387,8 +387,16 @@ class MainActivity : Activity() {
         r.setPadding(Ui.dp(this, 7), Ui.dp(this, 7), Ui.dp(this, 7), Ui.dp(this, 7))
         // com "nome em todos" ligado (ESTUDIO > efeitos), cada botao mostra o icone e o nome embaixo
         val todosNomes = Prefs.navNomes
+        // a bolinha da IA fica SEMPRE no meio (1.0.159): as abas se dividem em duas metades do mesmo tamanho
+        // (Início e Conexão de um lado, Estúdio, Logs e Sobre do outro) e a aba ligada cresce só dentro da metade dela.
+        // Antes a aba ligada crescia na barra toda e empurrava a bolinha pro lado ao abrir Logs ou Estúdio.
+        val comBola = bolaIA.isNotEmpty()
+        val esq = if (comBola) LinearLayout(this).also { it.gravity = Gravity.CENTER_VERTICAL } else r
+        val dir = if (comBola) LinearLayout(this).also { it.gravity = Gravity.CENTER_VERTICAL } else r
         for ((i, a) in abas.withIndex()) {
             val on = i == ativa
+            val grupo = if (i <= 1) esq else dir
+            val primeiro = grupo.childCount == 0
             val item = LinearLayout(this)
             item.orientation = if (todosNomes) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             item.gravity = Gravity.CENTER
@@ -403,20 +411,25 @@ class MainActivity : Activity() {
                 tx.gravity = Gravity.CENTER
                 item.addView(tx, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { it.topMargin = Ui.dp(this, 2) })
                 Ui.clique(item) { irAba(i) }
-                r.addView(item, LinearLayout.LayoutParams(0, Ui.dp(this, 50), 1f).also { if (i > 0) it.leftMargin = Ui.dp(this, 3) })
+                grupo.addView(item, LinearLayout.LayoutParams(0, Ui.dp(this, 50), 1f).also { if (!primeiro) it.leftMargin = Ui.dp(this, 3) })
                 continue
             }
             item.addView(Ui.icone(this, a.icone, cor, 21))
             if (on) {
                 val tx = Ui.text(this, a.nome, 11.5f, cor, true, mono = true)
                 tx.maxLines = 1
+                tx.ellipsize = android.text.TextUtils.TruncateAt.END
                 val tp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 tp.leftMargin = Ui.dp(this, 6)
                 item.addView(tx, tp)
             }
             Ui.clique(item) { irAba(i) }
-            r.addView(item, LinearLayout.LayoutParams(0, Ui.dp(this, 46), if (on) 2.3f else 1f))
-            if (i == 1 && bolaIA.isNotEmpty()) r.addView(bolaNav(), LinearLayout.LayoutParams(Ui.dp(this, if (bolaSaltada()) 76 else 54), Ui.dp(this, 46)))
+            grupo.addView(item, LinearLayout.LayoutParams(0, Ui.dp(this, 46), if (on) (if (comBola) 3f else 2.3f) else 1f))
+        }
+        if (comBola) {
+            r.addView(esq, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            r.addView(bolaNav(), LinearLayout.LayoutParams(Ui.dp(this, if (bolaSaltada()) 76 else 54), Ui.dp(this, if (todosNomes) 50 else 46)))
+            r.addView(dir, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         // bolinha saltada: sobra espaço em cima pra ela sair da barra

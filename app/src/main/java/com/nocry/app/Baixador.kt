@@ -48,8 +48,19 @@ object Baixador {
         ouvinte: Ouvinte
     ): Long {
         NLog.add("download", "pedido: $nome (esperado ${formatar(tamanhoEsperado)}, soWifi=$soWifi, host=${Uri.parse(url).host})")
-        return iniciar(ctx, url, nome, tamanhoEsperado, sha256, soWifi, headers, comLog(nome, ouvinte))
+        val app = ctx.applicationContext
+        // guarda o tamanho do arquivo que veio inteiro: se pedirem o mesmo de novo (ex.: tocar em "instalar" duas vezes),
+        // usa ele em vez de apagar e baixar tudo de novo (antes o 2º pedido achava que era sobra e baixava 17 MB outra vez)
+        val marca = object : Ouvinte by ouvinte {
+            override fun aoTerminar(arquivo: File) {
+                try { app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(OK + nome, arquivo.length()).apply() } catch (_: Exception) {}
+                ouvinte.aoTerminar(arquivo)
+            }
+        }
+        return iniciar(ctx, url, nome, tamanhoEsperado, sha256, soWifi, headers, comLog(nome, marca))
     }
+
+    private const val OK = "ok:"
 
     private fun comLog(nome: String, o: Ouvinte): Ouvinte = object : Ouvinte {
         private var ultimoPct = -1
@@ -132,6 +143,14 @@ object Baixador {
             verificar(destino, tamanhoEsperado, sha256, ouvinte)
             return -1L
         }
+
+        val inteiro = prefs.getLong(OK + nome, -1L)
+        if (destino.isFile && inteiro > 0 && destino.length() == inteiro && (tamanhoEsperado <= 0 || tamanhoEsperado == inteiro)) {
+            NLog.add("download", "$nome: já estava baixado (${formatar(inteiro)}), usando o mesmo arquivo")
+            verificar(destino, inteiro, sha256, ouvinte)
+            return -1L
+        }
+        prefs.edit().remove(OK + nome).apply()
 
         if (destino.exists()) {
             NLog.add("download", "$nome: apagou sobra de download incompleto (${formatar(destino.length())})")

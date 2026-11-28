@@ -1398,16 +1398,21 @@ async function comPrazo(ms, fn) {
 
 /** o serviço respondeu com erro: anota (sem chave nenhuma) e deixa ele descansar se for cota, chave errada ou queda */
 async function respostaRuim(nome, r) {
-  let det = "";
-  try { det = (await r.text()).replace(/\s+/g, " ").slice(0, 400); } catch (e) {}
+  let tudo = "";
+  try { tudo = (await r.text()).replace(/\s+/g, " ").slice(0, 6000); } catch (e) {}
+  const det = tudo.slice(0, 400);
   const ra = Number(r.headers.get("retry-after")) || 0;
-  const pausa = r.status === 429 ? Math.min(3600, Math.max(20, ra || 60)) * 1000
+  // cota do DIA acabou (ou o modelo não tem cota grátis): não volta em 1 minuto. Descansa 1 hora pra não gastar
+  // tempo tentando a cada pedido (o log do app mostrava o Gemini pulado toda vez). Cota por minuto: espera o que ele pedir.
+  const porDia = /PerDay|per[ _]day|limit: 0\b/i.test(tudo);
+  const espera = Number((tudo.match(/"retryDelay": ?"(\d+)/) || [])[1]) || 0;
+  const pausa = r.status === 429 ? (porDia ? 3600 : Math.min(3600, Math.max(20, espera || ra || 60))) * 1000
     : (r.status === 401 || r.status === 403) ? 600000
     : r.status >= 500 ? 20000 : 0;
   if (pausa) descansa(nome, pausa);
   console.log("ia " + nome + " -> " + r.status + " " + det);
   let msg = det;
-  try { const j = JSON.parse(det); const e = j && j.error; if (e) msg = typeof e === "string" ? e : (e.message || e.code || det); } catch (e) {}
+  try { const j = JSON.parse(tudo); const e = j && j.error; if (e) msg = typeof e === "string" ? e : (e.message || e.code || det); } catch (e) {}
   motivoFrio[nome] = r.status + " " + String(msg).replace(/(AIza|gsk_|sk-)[A-Za-z0-9_\-]+/g, "***").replace(/[{}"\[\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 110);
   return null;
 }
