@@ -15,8 +15,8 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * A IA como uma bolinha na barra de baixo, tipo a Siri (o dono escolheu a bolha colorida, 1.0.156).
- * [siri] = bolha colorida que se mexe (sem rosto); senão o rosto dela (a foto de perfil) com um anel (só na prévia).
+ * A IA como uma bolinha na barra de baixo, tipo a Siri (o dono escolheu o rosto dela saindo da barra, 1.0.157).
+ * [siri] = bolha colorida que se mexe (sem rosto, só na prévia); senão o rosto dela (a foto de perfil) com um anel.
  * Parada ela gira devagar; ouvindo pulsa; pensando o anel corre; falando a bolha "fala".
  * Toque abre a IA; segurar = ela começa a ouvir.
  */

@@ -120,9 +120,9 @@ class MainActivity : Activity() {
     private lateinit var marcaTopo: View
     private lateinit var conteudo: FrameLayout
     private lateinit var nav: LinearLayout
-    /** a IA como bolinha na barra de baixo. O dono escolheu a "B" (bolha colorida saltada, 1.0.156).
-     *  Na prévia dá pra ver as outras: "A" rosto saltado, "C" rosto na barra, "D" bolha na barra */
-    private var bolaIA = "B"
+    /** a IA como bolinha na barra de baixo. O dono escolheu a "A" (o rosto dela, a foto de perfil, saindo da barra, 1.0.157).
+     *  Na prévia dá pra ver as outras: "B" bolha colorida saltada, "C" rosto na barra, "D" bolha na barra */
+    private var bolaIA = "A"
     private var bolaDemo = false
     private val h = Handler(Looper.getMainLooper())
     private val conectando = AtomicBoolean(false)
@@ -238,7 +238,7 @@ class MainActivity : Activity() {
                 Prefs.extraTxt("inicio_estilo", intent?.getStringExtra("inicio") ?: "")
                 Ui.estiloBt = intent?.getStringExtra("estilo") ?: ""
                 IaPrevia.estilo = intent?.getStringExtra("ia") ?: ""
-                bolaIA = intent?.getStringExtra("bola")?.takeIf { it in listOf("A", "B", "C", "D") } ?: "B"
+                bolaIA = intent?.getStringExtra("bola")?.takeIf { it in listOf("A", "B", "C", "D") } ?: "A"
                 bolaDemo = intent?.getBooleanExtra("bolademo", false) == true
                 IntroTop1.lento = intent?.getStringExtra("lento")?.toFloatOrNull() ?: 1f
                 intent?.getStringExtra("tema")?.let { Temas.aplica(Temas.get(it)); bg.aplica() }
