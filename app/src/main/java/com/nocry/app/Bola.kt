@@ -15,8 +15,8 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * PRÉVIA (só no build de prints): a IA como uma bolinha na barra de baixo, tipo a Siri.
- * [siri] = bolha colorida que se mexe (sem rosto); senão o rosto dela (a foto de perfil) com um anel.
+ * A IA como uma bolinha na barra de baixo, tipo a Siri (o dono escolheu a bolha colorida, 1.0.156).
+ * [siri] = bolha colorida que se mexe (sem rosto); senão o rosto dela (a foto de perfil) com um anel (só na prévia).
  * Parada ela gira devagar; ouvindo pulsa; pensando o anel corre; falando a bolha "fala".
  * Toque abre a IA; segurar = ela começa a ouvir.
  */
@@ -25,7 +25,8 @@ class IaBola(c: Context, private val siri: Boolean) : FrameLayout(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val anel = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val circ = Path()
-    private val t0 = SystemClock.uptimeMillis()
+    // o mesmo relógio pra todas: a barra é refeita a cada troca de tela e a bolha continua de onde estava
+    private val t0 = T0
     private val vis = android.graphics.Rect()
     /** só na prévia: troca de estado sozinha (parada, ouvindo, pensando, falando) pra mostrar no vídeo */
     var demo = false
@@ -38,6 +39,8 @@ class IaBola(c: Context, private val siri: Boolean) : FrameLayout(c) {
             addView(MascoteView(c, false), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).also { it.setMargins(m, m, m, m) })
         }
     }
+
+    private companion object { val T0 = SystemClock.uptimeMillis() }
 
     /** 0 parada, 1 ouvindo, 2 pensando, 3 falando */
     private fun modo(): Int = if (demo) (((SystemClock.uptimeMillis() - t0) / 2600L) % 4L).toInt() else when {
@@ -86,8 +89,14 @@ class IaBola(c: Context, private val siri: Boolean) : FrameLayout(c) {
             p.shader = null
         }
         cv.restore()
-        // continua só se estiver na tela
-        if (isAttachedToWindow) postInvalidateDelayed(if (getGlobalVisibleRect(vis)) 33L else 400L)
+        // continua só se estiver na tela; parada anima mais devagar e sem "Animações" (Estúdio) quase não mexe (bateria)
+        val prox = when {
+            !getGlobalVisibleRect(vis) -> 400L
+            !Prefs.anim -> 500L
+            m == 0 -> 50L
+            else -> 33L
+        }
+        if (isAttachedToWindow) postInvalidateDelayed(prox)
     }
 
     override fun dispatchDraw(cv: Canvas) {
