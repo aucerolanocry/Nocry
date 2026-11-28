@@ -20,6 +20,24 @@ object Mascote {
 
     private val cache = HashMap<Cara, Bitmap>()
 
+    // rosto dela: "perfil" = a sua foto de perfil (o dono pediu na 1.0.153), "nocry" = a carinha do NOCRY.
+    // Sem escolha: a sua foto, se você trocou a foto de perfil. Dá pra trocar em Ajustes da IA
+    private var personalizadaVer = -1
+    private var personalizadaVal = false
+    private fun temFotoPropria(c: Context): Boolean {
+        if (personalizadaVer != Perfil.versao) { personalizadaVal = Perfil.personalizada(c); personalizadaVer = Perfil.versao }
+        return personalizadaVal
+    }
+    @Volatile private var escolhaVer = 0
+    fun usaPerfil(c: Context): Boolean = when (Prefs.extraTxt("ia_rosto")) {
+        "perfil" -> true
+        "nocry" -> false
+        else -> temFotoPropria(c)
+    }
+    fun trocaRosto(perfil: Boolean) { Prefs.extraTxt("ia_rosto", if (perfil) "perfil" else "nocry"); escolhaVer++ }
+    /** muda quando o rosto muda (troca de foto ou de escolha): quem guardou a foto no tamanho refaz */
+    fun versao(c: Context): Int = if (usaPerfil(c)) 100000 + Perfil.versao * 10 + escolhaVer else escolhaVer
+
     /** a expressão de agora: falando, pensando ou atenta (ouvindo / esperando) */
     fun cara(): Cara = when {
         SessaoIA.estado == SessaoIA.Estado.FALANDO -> Cara.FALANDO
@@ -27,7 +45,12 @@ object Mascote {
         else -> Cara.OUVINDO
     }
 
-    fun bmp(c: Context, cara: Cara): Bitmap? = synchronized(cache) {
+    fun bmp(c: Context, cara: Cara): Bitmap? {
+        if (usaPerfil(c)) Perfil.foto(c)?.let { return it }
+        return carinha(c, cara)
+    }
+
+    private fun carinha(c: Context, cara: Cara): Bitmap? = synchronized(cache) {
         cache[cara] ?: try {
             val id = when (cara) {
                 Cara.OUVINDO -> R.drawable.ia_ouvindo
@@ -56,6 +79,7 @@ class MascoteView(c: Context, private val comAnel: Boolean = true) : View(c) {
     private var atual = Mascote.cara()
     private var anterior: Mascote.Cara? = null
     private var tTroca = 0L
+    private var versaoRosto = Int.MIN_VALUE
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         escalas.clear()
@@ -64,10 +88,15 @@ class MascoteView(c: Context, private val comAnel: Boolean = true) : View(c) {
 
     /** a foto já no tamanho da tela (diminui aos poucos pra não ficar serrilhada) */
     private fun fotoNoTamanho(cara: Mascote.Cara): Bitmap? {
+        // trocou a foto de perfil ou o rosto da IA: refaz no tamanho
+        val v = Mascote.versao(context)
+        if (v != versaoRosto) { escalas.clear(); versaoRosto = v }
         escalas[cara]?.let { return it }
         val lado = (minOf(width, height) * 0.92f).toInt().coerceAtLeast(16)
         var b = Mascote.bmp(context, cara) ?: return null
         try {
+            // foto de perfil pode não ser quadrada: corta o meio
+            if (b.width != b.height) { val l = minOf(b.width, b.height); b = Bitmap.createBitmap(b, (b.width - l) / 2, (b.height - l) / 2, l, l) }
             while (b.width / 2 >= lado) b = Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true)
             if (b.width != lado) b = Bitmap.createScaledBitmap(b, lado, lado, true)
         } catch (_: Throwable) { }

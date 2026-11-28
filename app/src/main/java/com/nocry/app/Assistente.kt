@@ -1831,7 +1831,8 @@ class AssistenteScreen(a: MainActivity) : Screen(a) {
             "Nome pra me chamar: \"${SessaoIA.nomeChamada}\"",
             "Falar as respostas escritas: " + (if (falarSempre) "sim" else "não"),
             "Ouvir com o app minimizado: " + (if (SessaoIA.foraDoApp) "sim" else "não"),
-            "Colocar a IA no menu do topo"
+            "Colocar a IA no menu do topo",
+            "Rosto da IA: " + (if (Mascote.usaPerfil(act)) "sua foto de perfil" else "a carinha do NOCRY")
         )
         Ui.dialogEscolha(act, "AJUSTES DA IA", ops) { i ->
             when (i) {
@@ -1844,6 +1845,12 @@ class AssistenteScreen(a: MainActivity) : Screen(a) {
                     redesenha()
                 }
                 4 -> colocarNoMenu()
+                5 -> {
+                    val perfil = !Mascote.usaPerfil(act)
+                    Mascote.trocaRosto(perfil)
+                    Ui.toast(act, if (perfil) "A IA agora usa a sua foto de perfil (troque a foto tocando nela no Início)" else "A IA voltou pra carinha do NOCRY")
+                    act.reaplica()
+                }
             }
         }
     }
