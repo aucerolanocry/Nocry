@@ -1327,7 +1327,10 @@ object Voz : android.speech.tts.TextToSpeech.OnInitListener {
         if (nuvem && c != null && System.currentTimeMillis() > semNuvemAte && limpo.length <= 600) {
             buscando = true
             Bg.io {
+                val t0 = System.currentTimeMillis()
                 val arq = try { buscarNuvem(c, limpo) } catch (_: Throwable) { null }
+                // quanto a voz da nuvem demorou pra chegar (pra achar onde a IA está lenta pelo log)
+                NLog.add("ia", "voz: ${System.currentTimeMillis() - t0} ms (${if (arq != null) "nuvem" else "sem nuvem, voz do celular"})")
                 main.post { buscando = false; if (arq != null && tocar(arq)) Unit else falarLocal(limpo) }
             }
             return

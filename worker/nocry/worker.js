@@ -19,6 +19,7 @@ let ready = false;
 // atalhos pra IA e o ouvido responderem mais rápido: tabela criada só uma vez por instância, contagem de uso gravada depois da resposta
 let iaTabelaOk = false;
 let sttTabelaOk = false;
+let vozTabelaOk = false;
 let CTX = null;
 
 let signKeyCache = null;
@@ -499,8 +500,9 @@ async function extrasRoute(req, env, ip) {
     return json({ ok: false, reason: "bad" }, 400);
   }
   const now = Date.now();
-  if (await tooMany(env, ip, now)) return json({ ok: false, reason: "limit" }, 429);
-  const a = await appAuth(env, b, ip, now);
+  // confere o limite de erros e a key AO MESMO TEMPO (antes era um depois do outro: cada ida ao banco atrasava a IA e a voz)
+  const [muitos, a] = await Promise.all([tooMany(env, ip, now), appAuth(env, b, ip, now)]);
+  if (muitos) return json({ ok: false, reason: "limit" }, 429);
   if (a.erro) return a.erro;
   const key = a.rec.key, dev = a.dev, op = String(b.op || "");
 
@@ -539,9 +541,9 @@ async function extrasRoute(req, env, ip) {
       await env.DB.prepare("CREATE TABLE IF NOT EXISTS ia_uso (key TEXT NOT NULL, dia TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, dia))").run();
       iaTabelaOk = true;
     }
-    const uso = await env.DB.prepare("SELECT n FROM ia_uso WHERE key = ? AND dia = ?").bind(key, dia).first();
+    // o limite do dia é conferido enquanto a IA já está pensando (não espera mais uma ida ao banco antes de começar)
+    const usoIaP = env.DB.prepare("SELECT n FROM ia_uso WHERE key = ? AND dia = ?").bind(key, dia).first().catch(() => null);
     const limite = a.rec.role === "owner" ? 400 : Number(env.IA_LIMITE_DIA || 40);
-    if (uso && uso.n >= limite) return json({ ok: false, reason: "ia_limite" });
     // a contagem é gravada enquanto a IA já está pensando (não faz a pessoa esperar mais uma ida ao banco)
     const gravaIa = env.DB.prepare("INSERT INTO ia_uso (key, dia, n) VALUES (?, ?, 1) ON CONFLICT (key, dia) DO UPDATE SET n = n + 1").bind(key, dia).run().catch(() => {});
     if (CTX && CTX.waitUntil) CTX.waitUntil(gravaIa); else await gravaIa;
@@ -659,15 +661,18 @@ async function extrasRoute(req, env, ip) {
       proximo();
     });
     if (env.ANTHROPIC_API_KEY) await tentar("claude", 20000, (ms) => pensarClaude(env, sistema, msgs, img, ms));
+    // o Groq (bem rápido) também entra na disputa quando não tem imagem: se o Gemini não responder em 1,5 s, o próximo começa junto
     if (env.GEMINI_API_KEY) await tentarJuntos([
       ["gemini", 12000, (ms) => pensarGemini(env, "gemini", env.IA_MODELO_GEMINI || "gemini-flash-latest", sistema, msgs, img, ms)],
       ["gemini-lite", 12000, (ms) => pensarGemini(env, "gemini-lite", env.IA_MODELO_GEMINI_LITE || "gemini-flash-lite-latest", sistema, msgs, img, ms)],
-    ], 3000);
+    ].concat(env.GROQ_API_KEY && !img ? [["groq", 10000, (ms) => pensarGroq(env, "groq", env.IA_MODELO_GROQ || "openai/gpt-oss-120b", sistema, msgs, ms)]] : []), 1500);
     if (env.GROQ_API_KEY && !img) {
       await tentar("groq", 10000, (ms) => pensarGroq(env, "groq", env.IA_MODELO_GROQ || "openai/gpt-oss-120b", sistema, msgs, ms));
       await tentar("groq-leve", 8000, (ms) => pensarGroq(env, "groq-leve", env.IA_MODELO_GROQ_LEVE || "openai/gpt-oss-20b", sistema, msgs, ms));
     }
     if (env.AI) await tentar("cloudflare", 26000, (ms) => pensarCloudflare(env, sistema, msgs, img, ms));
+    const usoIa = await usoIaP;
+    if (usoIa && usoIa.n >= limite) return json({ ok: false, reason: "ia_limite" });
     if (!txt) return json({ ok: false, reason: "ia_erro" });
     if (pulos.length) fonte += " · pulou: " + pulos.join("; ").slice(0, 300);
     let o = null;
@@ -746,11 +751,13 @@ async function extrasRoute(req, env, ip) {
     const texto = clean(b.texto, 600).trim();
     if (!texto) return json({ ok: false, reason: "vazio" });
     const dia = new Date(now).toISOString().slice(0, 10);
-    await env.DB.prepare("CREATE TABLE IF NOT EXISTS voz_uso (key TEXT NOT NULL, dia TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, dia))").run();
-    const uso = await env.DB.prepare("SELECT n FROM voz_uso WHERE key = ? AND dia = ?").bind(key, dia).first();
+    if (!vozTabelaOk) {
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS voz_uso (key TEXT NOT NULL, dia TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (key, dia))").run();
+      vozTabelaOk = true;
+    }
+    // confere o limite do dia enquanto a ElevenLabs já está falando (antes eram 3 idas ao banco ANTES de começar a voz)
+    const usoP = env.DB.prepare("SELECT n FROM voz_uso WHERE key = ? AND dia = ?").bind(key, dia).first().catch(() => null);
     const limite = a.rec.role === "owner" ? Number(env.VOZ_LIMITE_DONO || 6000) : Number(env.VOZ_LIMITE_DIA || 800);
-    if (uso && uso.n + texto.length > limite) return json({ ok: false, reason: "voz_limite" });
-    await env.DB.prepare("INSERT INTO voz_uso (key, dia, n) VALUES (?, ?, ?) ON CONFLICT (key, dia) DO UPDATE SET n = n + ?").bind(key, dia, texto.length, texto.length).run();
     let r;
     try {
       r = await falarEleven(env, vozId, texto);
@@ -775,6 +782,10 @@ async function extrasRoute(req, env, ip) {
       if (r.status === 404 || r.status === 400) { try { await env.DB.prepare("DELETE FROM ia_cfg WHERE k = 'voz_id'").run(); } catch (e) {} }
       return json({ ok: false, reason: "voz_erro", status: r.status });
     }
+    const uso = await usoP;
+    if (uso && uso.n + texto.length > limite) return json({ ok: false, reason: "voz_limite" });
+    const gravaVoz = env.DB.prepare("INSERT INTO voz_uso (key, dia, n) VALUES (?, ?, ?) ON CONFLICT (key, dia) DO UPDATE SET n = n + ?").bind(key, dia, texto.length, texto.length).run().catch(() => {});
+    if (CTX && CTX.waitUntil) CTX.waitUntil(gravaVoz); else await gravaVoz;
     const bytes = new Uint8Array(await r.arrayBuffer());
     let bin = "";
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
