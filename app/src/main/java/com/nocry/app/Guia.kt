@@ -96,6 +96,8 @@ class GuiaScreen(a: MainActivity) : Screen(a) {
         limpa()
         val c = act
         val p = passo()
+        // prévia: troca de passo sozinha (pro vídeo das novidades)
+        if (BuildConfig.PREVIEW) root.postDelayed({ if (root.isAttachedToWindow && act.atual() === this) redesenha() }, 4000)
         // passo novo: vibra de leve (a pessoa voltou das configurações e já deu certo)
         if (ultimoPasso in 0 until p) try { root.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) } catch (_: Throwable) {}
         ultimoPasso = p

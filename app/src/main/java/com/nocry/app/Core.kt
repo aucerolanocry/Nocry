@@ -38,7 +38,7 @@ object Const {
     /** novidades mostradas na 1ª vez que abre depois de atualizar (pra todo mundo) */
     val NOVIDADES = listOf(
         Nov("Passo a passo pra ligar o app: na Conexão e na Ajuda tem \"me guia\", com o caminho certo pra marca do seu celular. Cada passo se confere sozinho.", "nov_guia.mp4", "guia"),
-        Nov("O jeito que você deixou o app (tema, cores, arrumação e ajustes) fica salvo na sua key. Trocou de celular ou reinstalou: volta tudo igual.", "nov_jeito.mp4", "estudio"),
+        Nov("O jeito que você deixou o app (tema, cores, arrumação e ajustes) fica salvo na sua key. Trocou de celular ou reinstalou: volta tudo igual.", "", "estudio"),
         Nov("Temas de época no Estúdio: Natal (em dezembro) e Ano Novo (até 10 de janeiro).", "nov_natal.mp4", "estudio"),
         Nov("Retrospectiva NOCRY: no fim do ano aparece o resumo do seu ano, pronto pra postar no status.", "nov_retro.mp4", "retro"),
         Nov("IA do NOCRY: agora ela explica os erros e conserta o que der (botão \"o que aconteceu?\" na Ajuda e nos Logs) e lembra dos seus hábitos.", "", "ia"),

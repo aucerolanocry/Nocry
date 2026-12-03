@@ -201,7 +201,7 @@ TEMA=x_comando; shot 62_comando_inicio home; shot 62_comando_ia ia; video 66_com
 TEMA=x_plasma; shot 63_plasma_inicio home; shot 63_plasma_ia ia; video 67_plasma_video "" home
 # vídeos das novidades (vão pra pasta novidades/ do repositório e o app mostra em "ver como usa")
 video nov_guia "" guia
-video nov_jeito "" estudio
+# nov_jeito (Estúdio) fica sem vídeo: gravar o Estúdio com os temas animados derruba o emulador do CI
 TEMA=f_natal; video nov_natal "" home; TEMA=""
 video nov_retro "" retro
 video nov_conta "" conta
