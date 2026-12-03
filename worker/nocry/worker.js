@@ -534,6 +534,9 @@ async function extrasRoute(req, env, ip) {
     const hoje = await env.DB.prepare("SELECT COUNT(*) n FROM msgs WHERE key = ? AND dev = ? AND de = 'user' AND t > ?").bind(key, dev, now - 86400000).first();
     if (hoje && hoje.n >= 40) return json({ ok: false, reason: "muitas" });
     await env.DB.prepare("INSERT INTO msgs (t, key, dev, de, autor, texto) VALUES (?, ?, ?, 'user', '', ?)").bind(now, key, dev, texto).run();
+    // atendente automático: a IA responde primeiro (em segundo plano); a mensagem continua "nova" pra staff no painel
+    const auto = atendenteAuto(env, key, dev, texto, now).catch((e) => console.log("atendente: " + ((e && e.message) || e)));
+    if (CTX && CTX.waitUntil) CTX.waitUntil(auto); else await auto;
     return json({ ok: true });
   }
   if (op === "diag") {
@@ -569,7 +572,7 @@ async function extrasRoute(req, env, ip) {
     if (CTX && CTX.waitUntil) CTX.waitUntil(gravaIa); else await gravaIa;
 
     const acoes = b.acoes && typeof b.acoes === "object" ? b.acoes : {};
-    const nomes = Object.keys(acoes).filter((k) => /^[a-z_]{2,32}$/.test(k)).slice(0, 40);
+    const nomes = Object.keys(acoes).filter((k) => /^[a-z_]{2,32}$/.test(k)).slice(0, 60);
     const lista = nomes.map((k) => "- " + k + ": " + clean(acoes[k], 420)).join("\n");
     const estado = clean(JSON.stringify(b.estado && typeof b.estado === "object" ? b.estado : {}), 3500);
     const sistema =
@@ -1507,6 +1510,38 @@ async function ouvirGroq(env, audioB64, dica, ms) {
  *  Guarda o que funcionou pra não errar de novo. Sem ajuste nenhum ele pensa no "medium" e fica lento. */
 const NIVEIS_GEMINI = ["minimal", "low"];
 const geminiNivel = {};
+
+// ---------------------------------------------------------------- atendente automático do suporte
+// A IA responde primeiro no "Falar com a staff". Não atropela a staff: se uma pessoa da staff respondeu nos
+// últimos 30 min, fica quieta. Assuntos de dinheiro, key e bloqueio ela passa pra staff.
+const IA_ATENDENTE = "IA do NOCRY";
+async function atendenteAuto(env, key, dev, texto, now) {
+  if (!env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.AI) return;
+  const st = await env.DB.prepare("SELECT MAX(t) m FROM msgs WHERE key = ? AND dev = ? AND de = 'staff' AND autor != ?").bind(key, dev, IA_ATENDENTE).first();
+  if (st && st.m && now - st.m < 30 * 60000) return;
+  const hist = (await env.DB.prepare("SELECT de, autor, texto FROM msgs WHERE key = ? AND dev = ? ORDER BY id DESC LIMIT 8").bind(key, dev).all()).results.reverse();
+  let diag = null;
+  try { diag = await env.DB.prepare("SELECT dados, t FROM diags WHERE key = ? AND dev = ? ORDER BY id DESC LIMIT 1").bind(key, dev).first(); } catch (e) {}
+  const sistema =
+    "Você é o atendente automático do suporte do app NOCRY (app Android de jogadores de Free Fire). Responda em português do Brasil bem simples, " +
+    "curto (até 4 frases), sem markdown e sem listas com símbolos. O app tem: Conexão (ligar a depuração sem fio, parear pela notificação do NOCRY e conectar o ADB), " +
+    "Ajuda (testar o app com 1 toque), bypass, modo competitivo, otimização, bot de fila (entra nas filas de aposta pelo Discord), caderninho, partidas, rank, eventos, temas no Estúdio e a IA na bolinha da barra de baixo. " +
+    "Se der pra resolver com passos no app, diga os passos certinhos. Use o resultado do teste do app, se tiver. " +
+    "Se for pagamento, comprar ou renovar key, key vencida ou bloqueada, trocar de aparelho, reembolso ou algo que só a staff decide, diga que a staff já recebeu e vai responder aqui. " +
+    "Nunca peça token, senha, pix, e-mail ou dados pessoais. Nunca prometa o que o app não faz e não invente funções. " +
+    "Termine sempre com: Se não resolveu, é só responder aqui que a staff vê.";
+  let ctx = "Conversa até agora:\n" + hist.map((h) => (h.de === "user" ? "Cliente: " : (h.autor === IA_ATENDENTE ? "Você: " : "Staff: ")) + clean(h.texto, 600)).join("\n");
+  if (diag && now - diag.t < 2 * 86400000) ctx += "\n\nResultado do teste do app (ok=true está certo): " + clean(diag.dados, 1500);
+  ctx += "\n\nResponda a última mensagem do cliente.";
+  const msgs = [{ role: "user", content: ctx }];
+  let r = "";
+  if (env.GEMINI_API_KEY) { try { r = await pensarGemini(env, "gemini-lite", env.IA_MODELO_GEMINI_LITE || "gemini-flash-lite-latest", sistema, msgs, "", 10000); } catch (e) {} }
+  if (!r && env.GROQ_API_KEY) { try { r = await pensarGroq(env, "groq-leve", env.IA_MODELO_GROQ_LEVE || "openai/gpt-oss-20b", sistema, msgs, 9000); } catch (e) {} }
+  if (!r && env.AI) { try { r = await pensarCloudflare(env, sistema, msgs, "", 15000); } catch (e) {} }
+  r = clean(String(r || ""), 900).replace(/[*#`]/g, "").trim();
+  if (!r) return;
+  await env.DB.prepare("INSERT INTO msgs (t, key, dev, de, autor, texto) VALUES (?, ?, ?, 'staff', ?, ?)").bind(Date.now(), key, dev, IA_ATENDENTE, r).run();
+}
 
 async function pensarGemini(env, nome, modelo, sistema, msgs, img, ms) {
   const contents = msgs.map((m, i) => {

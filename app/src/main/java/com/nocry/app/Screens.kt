@@ -1299,6 +1299,7 @@ class SetupScreen(a: MainActivity) : Screen(a) {
         limpa()
         val c = act
         add(Ui.dica(c, "Siga a linha abaixo uma vez, no wi-fi, pra ligar o NOCRY no celular. Passo feito fica verde e recolhe sozinho.", Ui.Dica.INFO), 0)
+        if (!Adb.connected) add(Ui.button(c, "me guia passo a passo", Ui.Kind.PRIMARY) { act.abre(GuiaScreen(act)) }, 10)
 
         val conectado = Adb.connected
         val perm = Sys.hasWriteSecure()

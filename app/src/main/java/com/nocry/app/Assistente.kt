@@ -71,7 +71,10 @@ object Acoes {
         "cancelar_agendados" to "cancelar tudo que estava agendado",
         "palavra_criar" to "criar uma palavra-chave: quando a pessoa FALAR essa palavra, o app faz o que ela pediu (arg: a palavra, uma barra | e o que fazer; ex.: \"bora jogar|abre o free fire e liga o bypass completo\")",
         "palavra_remover" to "apagar uma palavra-chave que a pessoa criou (arg: a palavra)",
-        "palavra_listar" to "mostrar as palavras-chave que a pessoa já criou"
+        "palavra_listar" to "mostrar as palavras-chave que a pessoa já criou",
+        "lembrar" to "guardar na sua memória um hábito ou gosto que a pessoa contou, pra usar nas próximas conversas (arg: o fato curto, ex.: \"sempre liga o competitivo antes de jogar\", \"o FF dele é o MAX\"). Use quando ela contar algo assim ou pedir pra lembrar. Nunca guarde senha, token, pix, e-mail ou dado pessoal. O que você já lembra vem no estado em lembra",
+        "esquecer" to "apagar da sua memória algo que você lembrava da pessoa (arg: o assunto, ou tudo)",
+        "lembrancas" to "mostrar o que você lembra da pessoa"
     )
 
     /** o contrário de cada ação (pra "liga o bot por 30 minutos") */
@@ -182,6 +185,9 @@ object Acoes {
         "palavra_criar" -> criarPalavra(p.arg)
         "palavra_remover" -> removerPalavra(p.arg)
         "palavra_listar" -> listarPalavras()
+        "lembrar" -> MemoriaIA.lembrar(p.arg)
+        "esquecer" -> MemoriaIA.esquecer(p.arg)
+        "lembrancas" -> MemoriaIA.mostrar()
         "bot_ligar" -> ligarBot(p.arg)
         "bot_configurar" -> configurarBot(p.arg) ?: "✗ diga o modo e os valores, ex.: \"bot no modo 2x2 valores 4 e 3\""
         "bot_desligar" -> {
@@ -1022,6 +1028,7 @@ object IA {
             .put("hora_celular", SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date()))
             .put("versao", License.versao(c))
             .put("erros_novos", try { Erros.novos() } catch (_: Throwable) { 0 })
+            .put("lembra", MemoriaIA.lista().joinToString("; ").ifEmpty { "nada ainda" })
             .put("log", logs)
     }
 }
@@ -1969,4 +1976,67 @@ class AssistenteScreen(a: MainActivity) : Screen(a) {
         add(linha, 18)
     }
 
+}
+
+/** "O que aconteceu?": abre a IA já sabendo do problema, pra explicar simples e consertar o que der (gasta 1 pergunta do dia) */
+object IaExplica {
+    fun abrir(act: MainActivity, problema: String) {
+        val limpo = Sentinela.limpa(problema) ?: problema
+        val pedido = "O que aconteceu? $limpo. Me explica em português bem simples e, se der, conserta pra mim (ou me diz o passo certo)."
+        val tela = AssistenteScreen(act)
+        act.abre(tela)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ try { tela.enviar(pedido.take(780)) } catch (_: Throwable) {} }, 900)
+    }
+
+    /** o teste da Ajuda achou coisa errada */
+    fun doTeste(act: MainActivity, ruins: List<Diag.Item>) =
+        abrir(act, "O teste do app achou problema: " + ruins.joinToString("; ") { "${it.nome}: ${it.txt}" })
+
+    /** um erro do relatório (o app fechou, travou...) */
+    fun doErro(act: MainActivity, tipo: String, titulo: String) =
+        abrir(act, "O app teve um erro ($tipo): ${titulo.take(300)}")
+}
+
+/**
+ * A IA lembra de você: hábitos e gostos que a pessoa contou ("sempre ligo o competitivo antes de jogar").
+ * Fica no celular (e salvo na key, junto com o jeito do app), até 20 coisas, e vai junto em cada pedido pra IA usar na conversa. Nada de senha, token ou pix.
+ */
+object MemoriaIA {
+    private const val CHAVE = "ia_memoria"
+    private const val MAX = 20
+
+    fun lista(): List<String> = try {
+        val a = org.json.JSONArray(Prefs.extraTxt(CHAVE) ?: "[]")
+        (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }
+    } catch (_: Throwable) { emptyList() }
+
+    private fun grava(l: List<String>) { Prefs.extraTxt(CHAVE, org.json.JSONArray(l.takeLast(MAX)).toString()) }
+
+    private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() || it == ' ' }.trim()
+
+    fun lembrar(arg: String): String {
+        val f0 = arg.trim().trim('"', '“', '”').take(140)
+        val f = Sentinela.limpa(f0) ?: f0
+        if (f.length < 4) return "✗ me diga o que é pra lembrar"
+        if ("[oculto]" in f) return "✗ isso parece dado pessoal: não guardo"
+        val l = lista().filter { norm(it) != norm(f) }
+        grava(l + f)
+        return "✓ vou lembrar: $f"
+    }
+
+    fun esquecer(arg: String): String {
+        val a = norm(arg)
+        if (a.isEmpty() || a == "tudo" || a.startsWith("tudo ")) { grava(emptyList()); return "✓ esqueci tudo que lembrava de você" }
+        val antes = lista()
+        val depois = antes.filterNot { it.lowercase().contains(a) || a.contains(norm(it)) }
+        if (depois.size == antes.size) return "✗ não achei nada sobre \"$arg\" na minha memória"
+        grava(depois)
+        return "✓ esqueci " + (antes.size - depois.size) + (if (antes.size - depois.size == 1) " coisa" else " coisas")
+    }
+
+    fun mostrar(): String {
+        val l = lista()
+        return if (l.isEmpty()) "Ainda não lembro de nada sobre você. É só me contar um hábito e pedir pra eu lembrar."
+        else "O que eu lembro de você: " + l.joinToString("; ")
+    }
 }

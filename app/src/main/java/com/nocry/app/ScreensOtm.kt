@@ -535,8 +535,10 @@ class LogScreen(a: MainActivity, private val tag: String?) : Screen(a) {
         add(card, 10)
         // um arquivo só com tudo: erros (com os detalhes) + o log inteiro do app
         if (itens.isNotEmpty()) {
+            val ult = itens.maxByOrNull { it.quando } ?: itens.first()
+            add(Ui.button(c, "o que aconteceu? (IA explica)", Ui.Kind.PRIMARY, R.drawable.ic_sparkle) { IaExplica.doErro(act, ult.tipo, ult.titulo) }, 10)
             add(Ui.chips(c,
-                Ui.button(c, "compartilhar tudo", Ui.Kind.PRIMARY) { compartilharErros(c) },
+                Ui.button(c, "compartilhar tudo", Ui.Kind.GHOST) { compartilharErros(c) },
                 Ui.button(c, "apagar", Ui.Kind.DANGER) { Bg.run({ Erros.apagar() }) { redesenha() } }
             ), 10)
         } else {

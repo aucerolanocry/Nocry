@@ -532,6 +532,7 @@ class MainActivity : Activity() {
             "amigos" -> AmigosScreen(this)
             "rank" -> RankScreen(this)
             "retro" -> RetroScreen(this)
+            "guia" -> GuiaScreen(this)
             "estilos" -> EstilosScreen(this) {}
             "catalogo" -> CatalogoBotoesScreen(this)
             "ia" -> AssistenteScreen(this).also { tela ->
@@ -579,6 +580,8 @@ class MainActivity : Activity() {
         abre(HomeScreen(this))
         // o jeito do app salvo na key: celular novo (ou reinstalado) volta igual
         try { JeitoNaKey.aoEntrar(this) } catch (_: Throwable) {}
+        // 1ª vez com a key e o ADB nunca conectou: abre o passo a passo
+        try { Guia.talvezAbrir(this) } catch (_: Throwable) {}
     }
 
     // ------------------------------------------------------------------ telas

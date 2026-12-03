@@ -207,8 +207,21 @@ object Partida {
         override fun run() {
             if (!jogando) return
             mede()
+            lembretePausa()
             main.postDelayed(this, 30_000)
         }
+    }
+    private const val ID_PAUSA = 7202
+    private var pausasAvisadas = 0
+
+    /** lembrete de pausa: a cada 2 horas seguidas de Free Fire, uma notificação pra descansar e beber água */
+    private fun lembretePausa() {
+        if (Prefs.lerNum("pausa_aviso", 1L) != 1L) return
+        val horas = ((System.currentTimeMillis() - inicio) / 3_600_000L).toInt()
+        val blocos = horas / 2
+        if (blocos <= pausasAvisadas) return
+        pausasAvisadas = blocos
+        Comunidade.notifica(Sys.app, ID_PAUSA, "Hora de uma pausa", "Você está jogando há ${blocos * 2} horas. Descanse uns minutos, estique as mãos e beba água.", "partidas")
     }
     private val confereSaida = Runnable { if (jogando && !ffNaFrente) termina() }
     @Volatile private var ffNaFrente = false
@@ -255,6 +268,7 @@ object Partida {
         jogando = true
         pacote = p
         inicio = System.currentTimeMillis()
+        pausasAvisadas = 0
         batIni = bateria().first
         batMin = batIni
         tempMax = 0f
@@ -819,6 +833,7 @@ class AjudaScreen(a: MainActivity) : Screen(a) {
         limpa()
         val c = act
         cabecalho(titulo, "Teste o app com 1 toque ou fale direto com a staff. O resultado do teste vai junto, assim ninguém precisa ficar perguntando o que aconteceu.")
+        if (!Adb.connected) add(Ui.button(c, "me guia passo a passo pra ligar o app", Ui.Kind.GHOST, R.drawable.ic_check) { act.abre(GuiaScreen(act)) }, 12)
 
         // ---- testar
         add(Ui.secao(c, "testar meu app"), 18)
@@ -835,6 +850,7 @@ class AjudaScreen(a: MainActivity) : Screen(a) {
                 if (!it.ok) card.addView(Ui.text(c, it.dica, 11f, Ui.MUTED), Ui.lp(top = 3, c = c))
             }
             add(card, 10)
+            if (ruins.isNotEmpty()) add(Ui.button(c, "o que aconteceu? (IA explica e conserta)", Ui.Kind.PRIMARY, R.drawable.ic_sparkle) { IaExplica.doTeste(act, ruins) }, 10)
             add(Ui.text(c, if (enviado) "O resultado foi pra staff." else "Não consegui mandar o resultado pra staff (sem internet).", 11f, Ui.MUTED), 8)
             add(Ui.button(c, if (testando) "testando..." else "testar de novo", Ui.Kind.GHOST, R.drawable.ic_check) { testar() }, 8)
         }
@@ -1167,6 +1183,9 @@ class PartidasScreen(a: MainActivity) : Screen(a) {
         add(Ui.toggle(c, "Avisar no fim da partida", "Notificação com o resumo quando fechar o jogo", Prefs.lerNum("partida_notif", 1L) == 1L) {
             Prefs.gravaNum("partida_notif", if (it) 1L else 0L); redesenha()
         }, 12)
+        add(Ui.toggle(c, "Lembrete de pausa", "A cada 2 horas seguidas jogando, avisa pra descansar e beber água", Prefs.lerNum("pausa_aviso", 1L) == 1L) {
+            Prefs.gravaNum("pausa_aviso", if (it) 1L else 0L); redesenha()
+        }, 8)
         val l = Partida.lista()
         add(Ui.secao(c, "últimas partidas"), 20)
         if (l.length() == 0) { add(Ui.dica(c, "Nenhuma partida ainda. Jogue um pouco e feche o Free Fire.", Ui.Dica.INFO), 10); return }

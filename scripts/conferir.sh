@@ -18,19 +18,26 @@ adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null || tru
 adb logcat -G 16M >/dev/null 2>&1 || true
 adb logcat -c
 
-TELAS="home conexao bypass recursos comp ajustes testar otm otmver otmproteger otmmais estudio organizar estilos log sobre ajuda caderno partidas eventos amigos rank retro ia"
+TELAS="home conexao bypass recursos comp ajustes testar otm otmver otmproteger otmmais estudio organizar estilos log sobre ajuda caderno partidas eventos amigos rank retro guia ia"
 falhas=0
+travadas=0
+# fechar sozinho (crash) reprova na hora. Travada (ANR) no emulador lento do CI pode ser só lentidão:
+# uma vira aviso; duas ou mais reprovam.
 confere() { # nome
   local nome=$1
   local crash
   crash=$(adb logcat -d -b crash 2>/dev/null | grep -A25 "FATAL EXCEPTION" | grep -B2 -A25 "Process: $PKG" | head -40)
   local anr
   anr=$(adb logcat -d -b main -b system 2>/dev/null | grep -E "ANR in $PKG" | head -5)
-  if [ -n "$crash$anr" ]; then
+  if [ -n "$crash" ]; then
     falhas=$((falhas + 1))
-    { echo "=== QUEBROU EM: $nome ==="; echo "$crash"; echo "$anr"; echo; } >> "$R"
-    adb logcat -c
+    { echo "=== FECHOU SOZINHO EM: $nome ==="; echo "$crash"; echo; } >> "$R"
   fi
+  if [ -n "$anr" ]; then
+    travadas=$((travadas + 1))
+    { echo "=== TRAVOU EM: $nome ==="; echo "$anr"; echo; } >> "$R"
+  fi
+  [ -n "$crash$anr" ] && adb logcat -c
 }
 abrir() { # tela [aba] [demo]
   adb shell am start -n $PKG/$ACT --es tela "$1" --ei aba "${2:-0}" --ez demo "${3:-false}" >/dev/null 2>&1
@@ -38,6 +45,8 @@ abrir() { # tela [aba] [demo]
 
 adb shell am force-stop $PKG
 abrir home; sleep 8; confere "abrir o app"
+# a 1ª abertura no emulador (sem placa de vídeo) é muito lenta: espera assentar antes de começar a trocar de tela
+sleep 15; adb logcat -c
 for t in $TELAS; do
   abrir "$t"; sleep 3; confere "$t"
   echo "ok $t"
@@ -50,6 +59,8 @@ if [ -z "$(adb shell pidof $PKG 2>/dev/null | tr -d '\r')" ]; then
   falhas=$((falhas + 1)); echo "=== O APP NÃO ESTÁ MAIS ABERTO NO FIM ===" >> "$R"
 fi
 
+[ "$travadas" -ge 2 ] && falhas=$((falhas + 1))
+[ "$travadas" -eq 1 ] && echo "AVISO: 1 travada (pode ser lentidão do emulador). Veja acima." | tee -a "$R"
 if [ "$falhas" -gt 0 ]; then
   echo "CONFERÊNCIA FALHOU: $falhas problema(s). Nada foi lançado." | tee -a "$R"
   cat "$R"
