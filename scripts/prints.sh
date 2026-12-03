@@ -74,7 +74,7 @@ video() { # nome estilo [tela]
   sleep 1
   adb pull /sdcard/v.mp4 "/tmp/v_$nome.mp4" >/dev/null 2>&1
   if [ -s "/tmp/v_$nome.mp4" ] && [ $(stat -c%s "/tmp/v_$nome.mp4") -gt 60000 ]; then
-    ffmpeg -y -loglevel error -i "/tmp/v_$nome.mp4" -vf "scale=540:-2" -c:v libx264 -crf 25 -preset veryfast -pix_fmt yuv420p -an "$OUT/$nome.mp4" \
+    ffmpeg -y -loglevel error -i "/tmp/v_$nome.mp4" -vf "scale=540:-2" -c:v libx264 -crf 25 -preset veryfast -pix_fmt yuv420p -an -movflags +faststart "$OUT/$nome.mp4" \
       || cp "/tmp/v_$nome.mp4" "$OUT/$nome.mp4"
     echo "ok video $nome"
   else
@@ -197,6 +197,11 @@ video 64_hud_video_inicio "" home
 TEMA=x_reator; shot 61_reator_inicio home; shot 61_reator_ia ia; video 65_reator_video "" home
 TEMA=x_comando; shot 62_comando_inicio home; shot 62_comando_ia ia; video 66_comando_video "" home
 TEMA=x_plasma; shot 63_plasma_inicio home; shot 63_plasma_ia ia; video 67_plasma_video "" home
+# vídeos das novidades (vão pra pasta novidades/ do repositório e o app mostra em "ver como usa")
+video nov_guia "" guia
+video nov_jeito "" estudio
+TEMA=f_natal; video nov_natal "" home; TEMA=""
+video nov_retro "" retro
 # o Estúdio por último (o emulador do CI já caiu nele)
 TEMA=x_holo; shot 60_hud_estudio estudio
 TEMA=""

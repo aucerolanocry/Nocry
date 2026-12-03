@@ -1270,16 +1270,42 @@ object Ui {
     }
 
     /** novidades da versão: lista com marcadores no visual do app */
-    fun novidades(c: Context, versao: String, itens: List<String>, rodape: String, onOk: () -> Unit) {
+    fun novidades(c: Context, versao: String, itens: List<Const.Nov>, rodape: String, onOk: () -> Unit) {
         val box = vbox(c)
         box.addView(text(c, "Você está na v$versao", 12f, MUTED, true, mono = true))
+        var dlg: android.app.Dialog? = null
         for (it in itens) {
             val l = hbox(c)
             l.addView(View(c).also { v -> v.background = Botao(c, "grad", 99) }, LinearLayout.LayoutParams(dp(c, 7), dp(c, 7)).also { p -> p.topMargin = dp(c, 7); p.rightMargin = dp(c, 10) })
-            l.addView(text(c, it, 13f, TEXT).also { t -> t.setLineSpacing(0f, 1.12f) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val col = vbox(c)
+            col.addView(text(c, it.texto, 13f, TEXT).also { t -> t.setLineSpacing(0f, 1.12f) })
+            if (it.video.isNotEmpty() || it.tela.isNotEmpty()) {
+                val bts = hbox(c)
+                if (it.video.isNotEmpty()) bts.addView(button(c, "ver como usa", Kind.GHOST, R.drawable.ic_play) { videoNovidade(c, it.texto, Const.VIDEOS + it.video) })
+                if (it.tela.isNotEmpty() && c is MainActivity) bts.addView(button(c, "abrir", Kind.GHOST) { dlg?.dismiss(); onOk(); c.abreTela(it.tela) },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { p -> if (it.video.isNotEmpty()) p.leftMargin = dp(c, 8) })
+                col.addView(bts, lp(top = 8, c = c))
+            }
+            l.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             box.addView(l, lp(top = 12, c = c))
         }
         if (rodape.isNotBlank()) box.addView(text(c, rodape, 11f, MUTED), lp(top = 16, c = c))
-        janela(c, "Novidades", box, listOf(Triple("entendi", true, onOk)), cancelavel = false, icone = R.drawable.ic_sparkle)
+        dlg = janela(c, "Novidades", box, listOf(Triple("entendi", true, onOk)), cancelavel = false, icone = R.drawable.ic_sparkle)
+    }
+
+    /** vídeo curtinho de uma novidade (vem da internet; sem internet avisa) */
+    fun videoNovidade(c: Context, titulo: String, url: String) {
+        val box = vbox(c)
+        val fr = FrameLayout(c)
+        val vv = android.widget.VideoView(c)
+        fr.addView(vv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(c, 420), Gravity.CENTER))
+        val carregando = text(c, "carregando o vídeo...", 12f, MUTED)
+        fr.addView(carregando, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        box.addView(fr, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(c, 420)))
+        box.addView(text(c, titulo, 12f, TEXT).also { t -> t.maxLines = 3 }, lp(top = 10, c = c))
+        vv.setOnPreparedListener { mp -> carregando.visibility = View.GONE; mp.isLooping = true; mp.setVolume(0f, 0f); vv.start() }
+        vv.setOnErrorListener { _, _, _ -> carregando.text = "Não deu pra carregar o vídeo agora (sem internet?)."; true }
+        try { vv.setVideoURI(android.net.Uri.parse(url)) } catch (_: Throwable) { carregando.text = "Não deu pra carregar o vídeo." }
+        janela(c, "Como usa", box, listOf(Triple("fechar", true) { try { vv.stopPlayback() } catch (_: Throwable) {} }), icone = R.drawable.ic_play)
     }
 }

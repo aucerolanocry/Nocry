@@ -28,19 +28,28 @@ object Const {
     const val FF_NORMAL = "com.dts.freefireth"
     /** aviso pra todo mundo na tela de atualização e na 1ª vez que abre depois de atualizar */
     const val AVISO_ATUALIZACOES = "Essas atualizações seguidas são pra corrigir bugs. Logo logo elas vão parar."
+    /**
+     * uma novidade: o texto e, se tiver, o vídeo curtinho mostrando como usa (arquivo em novidades/ no GitHub)
+     * e a tela que o botão "abrir" leva (nomes de MainActivity.abreTela)
+     */
+    class Nov(val texto: String, val video: String = "", val tela: String = "")
+    /** onde ficam os vídeos das novidades (pasta novidades/ do repositório) */
+    const val VIDEOS = "https://raw.githubusercontent.com/aucerolanocry/Nocry/sniper/novidades/"
     /** novidades mostradas na 1ª vez que abre depois de atualizar (pra todo mundo) */
     val NOVIDADES = listOf(
-        "IA do NOCRY: toque na bolinha no meio da barra de baixo e peça do seu jeito, escrevendo ou falando. Segure a bolinha pra ela te ouvir.",
-        "Atalhos novos no início: Ajuda (testa o app com 1 toque e fala com a staff), Rank, Eventos, Caderninho das apostas e Partidas.",
-        "Partidas: quando você fecha o Free Fire, o app mostra quanto tempo jogou, quanto a bateria caiu, o calor e a memória.",
-        "Bloco NOCRY no menu rápido do celular: liga e desliga o competitivo com 1 toque (arraste ele pro menu uma vez).",
-        "Temas novos no Estúdio: Inferno, Sangue e Morte, com efeito animado nos cartões.",
-        "O ADB religa sozinho quando você troca de Wi-Fi ou liga o celular, e não trava mais quando a conexão cai.",
-        "Instalar recursos não diz mais \"Tudo instalado\" enquanto ainda está instalando.",
+        Nov("Passo a passo pra ligar o app: na Conexão e na Ajuda tem \"me guia\", com o caminho certo pra marca do seu celular. Cada passo se confere sozinho.", "nov_guia.mp4", "guia"),
+        Nov("O jeito que você deixou o app (tema, cores, arrumação e ajustes) fica salvo na sua key. Trocou de celular ou reinstalou: volta tudo igual.", "nov_jeito.mp4", "estudio"),
+        Nov("Temas de época no Estúdio: Natal (em dezembro) e Ano Novo (até 10 de janeiro).", "nov_natal.mp4", "estudio"),
+        Nov("Retrospectiva NOCRY: no fim do ano aparece o resumo do seu ano, pronto pra postar no status.", "nov_retro.mp4", "retro"),
+        Nov("IA do NOCRY: agora ela explica os erros e conserta o que der (botão \"o que aconteceu?\" na Ajuda e nos Logs) e lembra dos seus hábitos.", "", "ia"),
+        Nov("Falar com a staff: a IA responde na hora e a staff continua vendo e responde se precisar.", "", "ajuda"),
+        Nov("Lembrete de pausa: a cada 2 horas seguidas de Free Fire, o app avisa pra descansar (dá pra desligar em Partidas)."),
+        Nov("Em Sobre, \"O que mudou\" mostra as novidades de cada versão.", "", "historico"),
+        Nov("Manutenção marcada: quando a staff marcar, aparece no início a hora certinha."),
     )
-    /** novidades do bot de fila: só aparecem pra quem tem o bot (a key de dono). Vazio = nada novo no bot nesta versão */
+    /** novidades do bot de fila (o bot é de todo mundo com key). Vazio = nada novo no bot nesta versão */
     val NOVIDADES_BOT = listOf(
-        "Botão id/senha: agora acha o ID e a senha mesmo quando a org manda o número solto ou a senha curta. Copia o ID na hora e mostra a senha com o botão de copiar.",
+        Nov("Botão id/senha do bot de fila: acha o ID e a senha mesmo quando a org manda o número solto ou a senha curta. Copia o ID na hora e mostra a senha com o botão de copiar.", "", "bot"),
     )
 }
 

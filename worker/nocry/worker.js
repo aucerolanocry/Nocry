@@ -143,9 +143,29 @@ async function ehDono(env, key) {
 async function emManutencao(env) {
   try {
     const r = await env.DB.prepare("SELECT v FROM meta WHERE k = 'manutencao'").first();
-    return !!(r && String(r.v) === "1");
+    if (r && String(r.v) === "1") return true;
+    // manutenção marcada: quando chega a hora, liga sozinha
+    const em = await manutMarcada(env);
+    if (em && Date.now() >= em) {
+      await env.DB.batch([
+        env.DB.prepare("INSERT OR REPLACE INTO meta (k, v) VALUES ('manutencao', '1')"),
+        env.DB.prepare("DELETE FROM meta WHERE k = 'manut_em'")
+      ]);
+      return true;
+    }
+    return false;
   } catch (e) {
     return false;
+  }
+}
+
+/** hora marcada pra manutenção (ms), ou 0 */
+async function manutMarcada(env) {
+  try {
+    const r = await env.DB.prepare("SELECT v FROM meta WHERE k = 'manut_em'").first();
+    return r ? Number(r.v) || 0 : 0;
+  } catch (e) {
+    return 0;
   }
 }
 
@@ -476,7 +496,7 @@ async function pingRoute(req, env, ip, country) {
     );
   }
   await env.DB.batch(ops);
-  const resp = { ok: true, ts: now, manutencao: !isOwner && (await emManutencao(env)) };
+  const resp = { ok: true, ts: now, manutencao: !isOwner && (await emManutencao(env)), manut_em: await manutMarcada(env) };
   // extras (versões novas do app): aviso do dono, resposta da staff, eventos novos e "bora jogar?" dos amigos
   try {
     resp.aviso = await avisoAtual(env);
@@ -1056,7 +1076,7 @@ async function apiRoute(req, env, ip, op) {
   const ow = owner ? 1 : 0; // staff so ve keys de usuario
   const FILTRO = "(?2 = 1 OR k.role = 'user')";
 
-  if (op === "me") return json({ ok: true, role: me.role, label: me.label, manutencao: await emManutencao(env), aviso: await avisoAtual(env) });
+  if (op === "me") return json({ ok: true, role: me.role, label: me.label, manutencao: await emManutencao(env), manut_em: await manutMarcada(env), aviso: await avisoAtual(env) });
 
   // aviso do dono (faixa no início do app de todo mundo)
   if (op === "aviso") {
@@ -1157,9 +1177,18 @@ async function apiRoute(req, env, ip, op) {
     if (!owner) return json({ ok: false, reason: "denied" }, 403);
     if (typeof b.ativar === "boolean") {
       await env.DB.prepare("INSERT OR REPLACE INTO meta (k, v) VALUES ('manutencao', ?)").bind(b.ativar ? "1" : "0").run();
+      // ligou ou desligou na mão: a marcada (se tinha) some
+      await env.DB.prepare("DELETE FROM meta WHERE k = 'manut_em'").run();
       await addLog(env, now, "OWNER", "", ip, 1, b.ativar ? "manutencao_on" : "manutencao_off");
     }
-    return json({ ok: true, manutencao: await emManutencao(env) });
+    // marcar pra daqui a X minutos (0 = desmarcar). O app de todo mundo mostra "manutenção às HH:MM"
+    if (typeof b.agendar === "number") {
+      const min = Math.max(0, Math.min(7 * 24 * 60, Math.round(b.agendar)));
+      if (min > 0) await env.DB.prepare("INSERT OR REPLACE INTO meta (k, v) VALUES ('manut_em', ?)").bind(String(now + min * 60000)).run();
+      else await env.DB.prepare("DELETE FROM meta WHERE k = 'manut_em'").run();
+      await addLog(env, now, "OWNER", "", ip, 1, min > 0 ? "manutencao_marcada" : "manutencao_desmarcada");
+    }
+    return json({ ok: true, manutencao: await emManutencao(env), manut_em: await manutMarcada(env) });
   }
 
   // trocar a key de dono: precisa ser o dono E ter o código de uso único (a key antiga foi passada pra outras pessoas)
@@ -2401,6 +2430,25 @@ input[type=password]{font-family:var(--mono);text-transform:none}
         );
       }
     });
+    // marcar pra mais tarde: todo mundo vê no app "manutenção às HH:MM" e ela liga sozinha na hora
+    var em = Number(S.me.manut_em) || 0;
+    var hora = em ? new Date(em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "";
+    function marcar(min) {
+      api("manutencao", { agendar: min }).then(function (j) {
+        S.me.manut_em = j.manut_em || 0; S.me.manutencao = !!j.manutencao;
+        toast(min ? "MANUTENÇÃO MARCADA" : "MANUTENÇÃO DESMARCADA"); render();
+      }).catch(falha);
+    }
+    var marcas = on ? null : h("div", { class: "row", style: "gap:8px;flex-wrap:wrap;margin-top:12px" }, em ? [
+      h("div", { class: "lead", style: "flex:1;min-width:160px", text: "MARCADA PRA " + hora + " · o app avisa todo mundo" }),
+      h("button", { class: "btn", text: "DESMARCAR", onclick: function () { marcar(0); } })
+    ] : [
+      h("div", { class: "lbl", style: "width:100%", text: "MARCAR PRA DAQUI A" }),
+      h("button", { class: "btn", text: "30 MIN", onclick: function () { marcar(30); } }),
+      h("button", { class: "btn", text: "1 HORA", onclick: function () { marcar(60); } }),
+      h("button", { class: "btn", text: "2 HORAS", onclick: function () { marcar(120); } }),
+      h("button", { class: "btn", text: "6 HORAS", onclick: function () { marcar(360); } })
+    ]);
     return h("div", { class: "card", style: "border-color:" + (on ? "var(--badln)" : "var(--line2)") }, [
       h("div", { class: "row", style: "justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap" }, [
         h("div", { style: "min-width:0" }, [
@@ -2408,7 +2456,8 @@ input[type=password]{font-family:var(--mono);text-transform:none}
           h("div", { class: "lead", style: "margin-top:4px", text: on ? "LIGADA · só você consegue usar o app agora" : "desligada · todo mundo consegue usar o app" })
         ]),
         botao
-      ])
+      ]),
+      marcas
     ]);
   }
   function vivo() {

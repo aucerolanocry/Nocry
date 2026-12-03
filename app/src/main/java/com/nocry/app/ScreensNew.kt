@@ -272,7 +272,7 @@ class AtualizarGate(private val act: MainActivity, private val info: Update.Info
 class OrganizarScreen(a: MainActivity) : Screen(a) {
     override val titulo = "Organizar início"
 
-    override fun key(): String = Prefs.ordem + "|" + Prefs.ocultos
+    override fun key(): String = Prefs.ordem + "|" + Prefs.ocultos + "|" + Favoritos.ids().joinToString(",")
 
     private fun mini(c: Context, ico: Int, ativo: Boolean, desc: String, acao: () -> Unit): View {
         val f = FrameLayout(c)
@@ -325,6 +325,20 @@ class OrganizarScreen(a: MainActivity) : Screen(a) {
         }
         add(Ui.grupo(c, "modos", linhas), 20)
         add(Ui.button(c, "voltar à ordem padrão", Ui.Kind.GHOST, R.drawable.ic_sparkle) { Atalhos.padrao(); redesenha() }, 18)
+
+        // favoritos: até 4 funções numa fileira no topo do início
+        val fav = Favoritos.ids()
+        add(Ui.secao(c, "favoritos no topo (${fav.size} de ${Favoritos.MAX})"), 26)
+        add(Ui.text(c, "Toque pra fixar ou tirar. Elas aparecem numa fileira lá em cima no início. Sem nenhum, o início fica igual.", 11f, Ui.MUTED), 6)
+        val fl = ArrayList<View>()
+        for (f in Favoritos.todos) {
+            val fixo = f.id in fav
+            fl.add(Ui.item(c, f.nome, if (fixo) "fixado no topo · toque pra tirar" else "toque pra fixar", f.ico, if (fixo) "✓" else null) {
+                if (!Favoritos.alterna(f.id)) Ui.toast(act, "Já tem ${Favoritos.MAX}. Tire um pra fixar outro.")
+                redesenha()
+            })
+        }
+        add(Ui.grupo(c, null, fl), 10)
     }
 
     private fun mover(i: Int, dir: Int) {

@@ -18,7 +18,7 @@ adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null || tru
 adb logcat -G 16M >/dev/null 2>&1 || true
 adb logcat -c
 
-TELAS="home conexao bypass recursos comp ajustes testar otm otmver otmproteger otmmais estudio organizar estilos log sobre ajuda caderno partidas eventos amigos rank retro guia ia"
+TELAS="home conexao bypass recursos comp ajustes testar otm otmver otmproteger otmmais estudio organizar estilos log sobre ajuda caderno partidas eventos amigos rank retro guia historico ia"
 falhas=0
 travadas=0
 # fechar sozinho (crash) reprova na hora. Travada (ANR) no emulador lento do CI pode ser só lentidão:

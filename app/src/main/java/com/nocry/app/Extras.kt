@@ -65,8 +65,13 @@ object Comunidade {
     }
 
     /** o que o ping devolveu (chamado pela Presenca a cada minuto) */
+    /** manutenção marcada pelo dono (ms), 0 = nenhuma */
+    @Volatile var manutEm = 0L
+
     fun doPing(c: Context, j: JSONObject) {
         val app = c.applicationContext
+        val mEm = j.optLong("manut_em", 0L)
+        if (mEm != manutEm) { manutEm = mEm; versao++ }
         val antes = "${aviso?.first}|$supNovas|$evMax"
         val av = j.optJSONObject("aviso")
         aviso = if (av != null && av.optString("texto").isNotBlank()) Pair(av.optLong("id"), av.optString("texto")) else null

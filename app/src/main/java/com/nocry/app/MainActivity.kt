@@ -294,7 +294,7 @@ class MainActivity : Activity() {
         Prefs.versaoVista = atual
         if (!atualizou) return
         avisoAberto = true
-        val novidades = Const.NOVIDADES + (if (License.isOwner()) Const.NOVIDADES_BOT else emptyList())
+        val novidades = Const.NOVIDADES + Const.NOVIDADES_BOT
         Ui.novidades(this, atual, novidades, Const.AVISO_ATUALIZACOES) {
             avisoAberto = false
         }
@@ -533,6 +533,7 @@ class MainActivity : Activity() {
             "rank" -> RankScreen(this)
             "retro" -> RetroScreen(this)
             "guia" -> GuiaScreen(this)
+            "historico" -> HistoricoScreen(this)
             "estilos" -> EstilosScreen(this) {}
             "catalogo" -> CatalogoBotoesScreen(this)
             "ia" -> AssistenteScreen(this).also { tela ->
@@ -568,6 +569,30 @@ class MainActivity : Activity() {
             else -> return
         }
         if (pilha.lastOrNull()?.javaClass == t.javaClass) return
+        abre(t)
+    }
+
+    /** abre uma tela pelo nome (botão "abrir" das novidades) */
+    fun abreTela(nome: String) {
+        when (nome) {
+            "conexao" -> { irAba(1); return }
+            "estudio" -> { irAba(2); return }
+            "log" -> { irAba(3); return }
+            "sobre" -> { irAba(4); return }
+        }
+        val t: Screen = when (nome) {
+            "ajuda" -> AjudaScreen(this)
+            "rank" -> RankScreen(this)
+            "eventos" -> EventosScreen(this)
+            "caderno" -> CadernoScreen(this)
+            "partidas" -> PartidasScreen(this)
+            "retro" -> RetroScreen(this)
+            "guia" -> GuiaScreen(this)
+            "historico" -> HistoricoScreen(this)
+            "bot" -> SniperScreen(this)
+            "ia" -> AssistenteScreen(this)
+            else -> return
+        }
         abre(t)
     }
 

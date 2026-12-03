@@ -572,6 +572,8 @@ class HomeScreen(a: MainActivity) : Screen(a) {
 
     /** avisos do Início: tela alterada pelo modo carregador, erros, atualização adiada e aviso do dono */
     private fun avisos(c: android.content.Context) {
+        // favoritos fixados pela pessoa (Organizar início): fileira no topo. Sem favorito, nada muda
+        Favoritos.fileira(act)?.let { add(it, 12) }
         // a tela ficou alterada pelo modo carregador (que saiu do app)
         if (Prefs.densOrig != null) {
             val aviso = Ui.dica(c, if (voltandoTela) "Voltando a tela ao normal..." else
@@ -598,6 +600,14 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             add(Ui.faixaAviso(c, "Atualização pendente · obrigatória em ${Update.faltaTexto()}", "instalar") {
                 Update.pendenteReal(act)?.let { act.mostraUpdateGate(it) }
             }, 12)
+        }
+        // manutenção marcada pelo dono: avisa a hora antes de travar
+        val mEm = Comunidade.manutEm
+        if (mEm > System.currentTimeMillis()) {
+            val falta = (mEm - System.currentTimeMillis()) / 60_000L
+            val hora = java.text.SimpleDateFormat("HH:mm", java.util.Locale("pt", "BR")).format(java.util.Date(mEm))
+            val em = if (falta >= 60) "${falta / 60}h${if (falta % 60 > 0) " ${falta % 60}min" else ""}" else "${maxOf(1L, falta)} min"
+            add(Ui.faixaAviso(c, "Manutenção marcada para as $hora (em $em)", "ok") {}, 12)
         }
         // retrospectiva do ano (de 20/12 até 15/01)
         if (Retro.temporada()) {
