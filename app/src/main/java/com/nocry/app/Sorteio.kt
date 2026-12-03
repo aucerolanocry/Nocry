@@ -176,7 +176,7 @@ class SorteioScreen(a: MainActivity, girar: Boolean = false) : Screen(a) {
         val nomes = j.optJSONArray("nomes")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
         if (s == null) {
             add(Ui.dica(c, "Nenhum sorteio agora. Quando tiver, você recebe um aviso.", Ui.Dica.INFO), 14)
-            if (staff) add(Ui.button(c, "criar sorteio", Ui.Kind.PRIMARY, R.drawable.ic_trofeu) { criar() }, 14)
+            if (staff) add(Ui.button(c, "criar sorteio", Ui.Kind.PRIMARY, R.drawable.ic_trofeu) { criarSorteio() }, 14)
             return
         }
         val k = Ui.card(c, forte = true, ligado = true)
@@ -240,7 +240,7 @@ class SorteioScreen(a: MainActivity, girar: Boolean = false) : Screen(a) {
         Bg.run({ Comunidade.x(app, "sr_ver") }) { j -> carregando = false; dados = j; animar = true; girou = false; parou = false; v++; redesenha() }
     }
 
-    private fun criar() {
+    private fun criarSorteio() {
         Ui.dialogTexto(act, "PRÊMIO DO SORTEIO", "ex.: 30 dias de key") { premio ->
             if (premio.isBlank()) return@dialogTexto
             Ui.dialogEscolha(act, "GIRA EM QUANTO TEMPO?", listOf("5 minutos", "15 minutos", "30 minutos", "1 hora")) { i ->

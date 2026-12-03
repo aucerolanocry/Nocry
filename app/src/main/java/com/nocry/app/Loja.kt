@@ -265,7 +265,7 @@ class RevendaScreen(a: MainActivity) : Screen(a) {
         for (dias in listOf("7", "30", "90")) {
             val custo = custos.optInt(dias)
             if (custo <= 0) continue
-            bts.add(Ui.button(c, "$dias dias · $custo", Ui.Kind.GHOST) { criar(dias, custo) })
+            bts.add(Ui.button(c, "$dias dias · $custo", Ui.Kind.GHOST) { criarKey(dias, custo) })
         }
         add(Ui.chips(c, *bts.toTypedArray()), 8)
         val ks = j.optJSONArray("keys") ?: JSONArray()
@@ -283,7 +283,7 @@ class RevendaScreen(a: MainActivity) : Screen(a) {
         }
     }
 
-    private fun criar(dias: String, custo: Int) {
+    private fun criarKey(dias: String, custo: Int) {
         Ui.dialogTexto(act, "KEY DE $dias DIAS", "nome do cliente (opcional) · gasta $custo créditos") { nome ->
             val app = act.applicationContext
             Bg.run({ Comunidade.x(app, "rv_criar", JSONObject().put("dias", dias).put("label", nome)) }) { r ->

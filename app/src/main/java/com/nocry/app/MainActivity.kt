@@ -535,6 +535,7 @@ class MainActivity : Activity() {
             "conta" -> ContaScreen(this)
             "loja" -> LojaScreen(this)
             "sorteio" -> SorteioScreen(this)
+            "sala" -> SalaScreen(this)
             "galeria" -> GaleriaScreen(this)
             "revenda" -> RevendaScreen(this)
             "guia" -> GuiaScreen(this)
@@ -574,6 +575,7 @@ class MainActivity : Activity() {
             "conta" -> ContaScreen(this)
             "loja" -> LojaScreen(this)
             "sorteio" -> SorteioScreen(this)
+            "sala" -> SalaScreen(this)
             "galeria" -> GaleriaScreen(this)
             "revenda" -> RevendaScreen(this)
             else -> return
@@ -600,6 +602,7 @@ class MainActivity : Activity() {
             "conta" -> ContaScreen(this)
             "loja" -> LojaScreen(this)
             "sorteio" -> SorteioScreen(this)
+            "sala" -> SalaScreen(this)
             "galeria" -> GaleriaScreen(this)
             "revenda" -> RevendaScreen(this)
             "guia" -> GuiaScreen(this)
@@ -721,6 +724,8 @@ class MainActivity : Activity() {
         bg.retoma()
         try { Conquistas.marcaDia() } catch (_: Throwable) {}
         try { if (!gate && License.valid()) Retro.talvezAvisar(applicationContext) } catch (_: Throwable) {}
+        // bot de criar sala: o dono voltou pro NOCRY = terminou de ensinar
+        try { if (SalaBot.gravando) SalaBot.pararGravacao() } catch (_: Throwable) {}
         try { if (!gate) { val app = applicationContext; Bg.io { try { Conta.conferePassou(app) } catch (_: Throwable) {} } } } catch (_: Throwable) {}
         // IA: mostra a luz se ela está ouvindo; se o microfone ficou ligado da última vez, volta a ouvir sozinha
         try { if (!gate) SessaoIA.aoVoltar(this) } catch (_: Throwable) {}

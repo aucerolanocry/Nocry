@@ -946,6 +946,13 @@ async function extrasRoute(req, env, ip) {
   if (op.startsWith("lj_") || op.startsWith("rv_")) return await lojaRoute(env, a, b, op, key, dev, now);
   // ---- galeria de temas da comunidade
   if (op.startsWith("gl_")) return await galeriaRoute(env, a, b, op, key, now);
+  // ---- bot que cria sala no FF (só dono): lê o ID e a senha no print da tela
+  if (op === "sala_ler") {
+    if (a.rec.role !== "owner") return json({ ok: false, reason: "denied" }, 403);
+    const img = String(b.img || "");
+    if (img.length < 500 || img.length > 900000 || !/^[A-Za-z0-9+/=]+$/.test(img)) return json({ ok: false, reason: "foto" });
+    return json(await salaLer(env, img));
+  }
   // ---- sorteio ao vivo
   if (op.startsWith("sr_")) return await sorteioRoute(env, a, b, op, key, dev, now);
 
@@ -1915,6 +1922,24 @@ footer{margin-top:70px;color:var(--m);font-size:13px}
 <h2>Planos</h2><ul>${planos}</ul>${contato}
 <footer>NOCRY · o pagamento é por pix e o comprovante vai pelo próprio app, na Loja.</footer>
 </main></body></html>`;
+}
+
+// ---------------------------------------------------------------- bot de criar sala (só dono)
+async function salaLer(env, img) {
+  const sistema = "Você lê prints do Free Fire na tela da sala personalizada (custom room) que acabou de ser criada. " +
+    "Ache o ID da sala (só números, normalmente de 6 a 12 dígitos, perto de \"ID\" ou \"ID da sala\") e a senha (perto de \"Senha\" ou \"Password\"). " +
+    "Responda SÓ um JSON assim: {\"id\":\"123456789\",\"senha\":\"55\"}. Se não achar algum, deixe vazio. Nunca invente números.";
+  const msgs = [{ role: "user", content: "Leia o ID e a senha da sala nesse print." }];
+  let txt = null;
+  if (env.GEMINI_API_KEY) { try { txt = await pensarGemini(env, "gemini-lite", env.IA_MODELO_GEMINI_LITE || "gemini-flash-lite-latest", sistema, msgs, img, 15000); } catch (e) {} }
+  if (!txt && env.AI) { try { txt = await pensarCloudflare(env, sistema, msgs, img, 15000); } catch (e) {} }
+  if (!txt) return { ok: false, reason: "ia" };
+  let j = {};
+  try { const m = /\{[\s\S]*\}/.exec(txt); j = m ? JSON.parse(m[0]) : {}; } catch (e) {}
+  const id = String(j.id || "").replace(/\D/g, "");
+  const senha = clean(String(j.senha || ""), 20);
+  if (id.length < 5 || id.length > 14) return { ok: false, reason: "sem_id", senha };
+  return { ok: true, id, senha };
 }
 
 // ---------------------------------------------------------------- galeria de temas da comunidade
