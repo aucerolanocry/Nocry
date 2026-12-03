@@ -54,8 +54,68 @@ permissions:
   contents: write
 
 jobs:
+  # conferência antes de lançar: passa por todas as telas no emulador; se alguma fechar ou travar, não lança
+  conferir:
+    if: (github.event.inputs.publicar == 'true' || github.event.inputs.so_dono == 'true') && github.event.inputs.prints != 'true' && github.event.inputs.ocultar == '' && github.event.inputs.mostrar == '' && github.event.inputs.limpar == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Preparar Android SDK
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SM" --licenses > /dev/null || true
+          "$SM" "platforms;android-35" "build-tools;34.0.0" || true
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Compilar a prévia
+        env:
+          NOCRY_PREVIEW: "1"
+          NOCRY_VERSION: "0.0.0-conferencia"
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon assembleRelease
+          mkdir -p dist
+          cp app/build/outputs/apk/release/*.apk dist/Nocry.apk
+
+      - name: Ligar KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Passar por todas as telas
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/conferir.sh dist/Nocry.apk conferencia
+
+      - name: Guardar o resultado
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conferencia
+          path: conferencia
+          retention-days: 14
+
   build:
-    if: github.event.inputs.prints != 'true' && github.event.inputs.ocultar == '' && github.event.inputs.mostrar == '' && github.event.inputs.limpar == ''
+    needs: conferir
+    if: ${{ !cancelled() && (needs.conferir.result == 'success' || needs.conferir.result == 'skipped') && github.event.inputs.prints != 'true' && github.event.inputs.ocultar == '' && github.event.inputs.mostrar == '' && github.event.inputs.limpar == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -121,6 +181,20 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/release/*.apk dist/Nocry.apk
           ls -la dist
+
+      # proteção contra app pirata: o app só abre se o certificado do APK for o oficial. Confere aqui se bate,
+      # senão o app sairia travando todo mundo como "modificado"
+      - name: Conferir o certificado oficial
+        run: |
+          [ -n "${NOCRY_KEYSTORE:-}" ] || { echo "sem chave fixa: o app não confere o certificado"; exit 0; }
+          ESPERADO=$(grep -m1 '^nocry.cert=' gradle.properties | cut -d= -f2 | tr 'A-F' 'a-f')
+          AS=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          REAL=$("$AS" verify --print-certs dist/Nocry.apk | grep -m1 'SHA-256 digest' | awk '{print $NF}' | tr 'A-F' 'a-f')
+          echo "certificado do APK: $REAL"
+          if [ "$REAL" != "$ESPERADO" ]; then
+            echo "::error::O certificado do APK não é o mesmo do gradle.properties (nocry.cert). Nada foi lançado."
+            exit 1
+          fi
 
       - name: Guardar o APK
         uses: actions/upload-artifact@v4

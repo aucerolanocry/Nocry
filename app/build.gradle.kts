@@ -28,8 +28,13 @@ android {
         ndk { abiFilters.addAll(if (preview) listOf("arm64-v8a", "armeabi-v7a", "x86_64") else listOf("arm64-v8a", "armeabi-v7a")) }
         buildConfigField("boolean", "PREVIEW", preview.toString())
         buildConfigField("String", "API_URL", "\"" + apiUrl + "\"")
-        // Sentry (painel de erros do dono). Vem de segredo do GitHub; sem ele o app nao manda nada.
-        buildConfigField("String", "SENTRY_DSN", "\"" + (System.getenv("SENTRY_DSN")?.trim() ?: "") + "\"")
+        // Sentry (painel de erros do dono).
+        // o endereço do painel de erros não é segredo (vai dentro de todo APK e só serve pra mandar erro); o segredo do GitHub, se existir, vale mais
+        val sentryDsn = System.getenv("SENTRY_DSN")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "https://5d68efd2e8fab40b625a62d42ad0c72e@o4512501339717632.ingest.us.sentry.io/4512538451968000"
+        buildConfigField("String", "SENTRY_DSN", "\"" + sentryDsn + "\"")
+        // certificado oficial (proteção contra app pirata): vazio = não confere. Só o build assinado com a chave fixa liga (lá embaixo, no release)
+        buildConfigField("String", "CERT_SHA256", "\"\"")
         buildConfigField("String", "SENTRY_ENV", "\"" + (System.getenv("NOCRY_SENTRY_ENV")?.trim() ?: "") + "\"")
         
         // 👇 ADICIONADO AQUI: Puxa o token do repositório privado do GitHub Secrets
@@ -63,6 +68,11 @@ android {
             isShrinkResources = false
             // sem chave configurada, assina com a chave de debug (so pra testar)
             signingConfig = if (temChave) signingConfigs.getByName("nocry") else signingConfigs.getByName("debug")
+            // proteção contra app pirata: só liga quando assina com a chave fixa (o CI confere se o certificado bate com o APK pronto)
+            if (temChave && !preview) {
+                val certOficial = (env("NOCRY_CERT_SHA256") ?: (project.findProperty("nocry.cert") as String?) ?: "").trim().lowercase()
+                buildConfigField("String", "CERT_SHA256", "\"" + certOficial + "\"")
+            }
         }
     }
 

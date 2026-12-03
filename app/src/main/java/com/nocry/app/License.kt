@@ -48,10 +48,11 @@ object License {
             "net" -> "Sem conexão com o servidor. Confira a internet."
             "nourl" -> "Este app foi gerado sem o endereço do servidor."
             "sig" -> "A resposta do servidor não passou na conferência."
+            "pirata" -> "Este app foi modificado por outra pessoa. Baixe o NOCRY oficial."
             else -> "O servidor não respondeu direito ($reason)."
         }
         /** motivos em que o servidor disse NAO de verdade (diferente de falta de internet) */
-        fun negado(): Boolean = reason in setOf("invalid", "revoked", "expired", "blocked", "device_limit")
+        fun negado(): Boolean = reason in setOf("invalid", "revoked", "expired", "blocked", "device_limit", "pirata")
     }
 
     @Volatile private var cacheSig: String? = null
@@ -187,6 +188,8 @@ object License {
     /** a key atual vale agora? (confere assinatura, aparelho, vencimento, prazo sem internet e relogio) */
     fun valid(): Boolean {
         if (BuildConfig.PREVIEW) return true
+        // APK mexido (assinado com outra chave): não entra
+        if (!Original.oficial(Sys.app)) { if (Prefs.licBloqueio != "pirata") Prefs.licBloqueio = "pirata"; return false }
         if (Prefs.licBloqueio == "manutencao") return false   // em manutenção: trava, mas a key continua salva
         val p = Prefs.licP ?: return false
         val sig = Prefs.licSig ?: return false
@@ -282,6 +285,7 @@ object License {
      */
     fun login(c: Context, keyDigitada: String, renovar: Boolean = false): Result {
         if (BuildConfig.API_URL.isBlank()) return Result(false, "nourl")
+        if (!Original.oficial(c)) return Result(false, "pirata")
         val key = keyDigitada.trim().uppercase(Locale.ROOT).replace(Regex("\\s+"), "")
         val dev = devId(c)
         val n = nonce()
@@ -304,6 +308,8 @@ object License {
             .put("cpu", cpu())
             .put("root", if (temRoot()) 1 else 0)
             .put("modo", if (renovar) "renovar" else "entrar")
+        // certificado de quem assinou o APK: o servidor recusa app modificado (build sem chave fixa não manda)
+        if (BuildConfig.CERT_SHA256.isNotBlank()) corpo.put("cs", Original.certificado(c))
         val j = post("/v1/auth", corpo) ?: return Result(false, "net")
         if (!j.optBoolean("ok", false)) return Result(false, j.optString("reason", "server"))
         val p = j.optString("p")

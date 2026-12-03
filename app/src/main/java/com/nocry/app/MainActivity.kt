@@ -575,6 +575,8 @@ class MainActivity : Activity() {
         pilha.clear()
         views.clear()
         abre(HomeScreen(this))
+        // o jeito do app salvo na key: celular novo (ou reinstalado) volta igual
+        try { JeitoNaKey.aoEntrar(this) } catch (_: Throwable) {}
     }
 
     // ------------------------------------------------------------------ telas
@@ -715,6 +717,8 @@ class MainActivity : Activity() {
         // saiu da tela: no painel passa a aparecer "2º plano" (ou some, se nada estiver rodando)
         Presenca.naTela = false
         Presenca.ping(applicationContext, forcar = true)
+        // saiu do app: se o jeito do app mudou, guarda na key (só manda quando mudou)
+        if (!gate) { val app = applicationContext; Bg.io { JeitoNaKey.salvar(app) } }
         intro?.acabaJa()
         h.removeCallbacks(ciclo)
         h.removeCallbacks(cicloUpdate)

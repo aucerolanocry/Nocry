@@ -300,6 +300,9 @@ async function sign(env, payload) {
 }
 
 // ---------------------------------------------------------------- /v1/auth (o app)
+// certificado da chave oficial de assinatura do app (público: está dentro de todo APK)
+const CERT_OFICIAL = "6f4823b70f17c5855bd88616143663df26250243dec6660bcb3ce846385fdedf";
+
 async function authRoute(req, env, ip, country) {
   let b;
   try {
@@ -337,6 +340,10 @@ async function authRoute(req, env, ip, country) {
   if (rec.revoked) return deny("revoked");
   if (rec.exp && rec.exp < now) return deny("expired");
   if (rec.role !== "owner" && (await emManutencao(env))) return deny("manutencao");
+  // proteção contra app pirata: o app novo manda o certificado de quem assinou o APK. Diferente do oficial = APK mexido.
+  // App antigo não manda nada (passa como antes). "erro" = o Android não deixou ler (passa).
+  const cs = clean(b.cs, 80).toLowerCase();
+  if (cs && cs !== "erro" && cs !== CERT_OFICIAL) return deny("pirata");
 
   const brand = clean(b.brand, 40);
   const model = clean(b.model, 60);
@@ -889,6 +896,21 @@ async function extrasRoute(req, env, ip) {
     if (e.vagas > 0 && n && n.n >= e.vagas) return json({ ok: false, reason: "lotado" });
     await env.DB.prepare("INSERT OR IGNORE INTO inscritos (evento, key, dev, apelido, t) VALUES (?, ?, ?, ?, ?)").bind(id, key, dev, clean(b.apelido, 24), now).run();
     return json({ ok: true });
+  }
+
+  // ---- jeito do app salvo na key (tema, cores, arrumação, ajustes): volta sozinho em outro celular ou ao reinstalar
+  if (op === "cfg_salvar" || op === "cfg_pegar") {
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS cfg_key (key TEXT PRIMARY KEY, dados TEXT NOT NULL, t INTEGER NOT NULL)").run();
+    if (op === "cfg_salvar") {
+      const d = String(b.dados || "");
+      if (d.length > 30000) return json({ ok: false, reason: "grande" });
+      try { if (typeof JSON.parse(d) !== "object") throw 0; } catch (e) { return json({ ok: false, reason: "bad" }); }
+      await env.DB.prepare("INSERT INTO cfg_key (key, dados, t) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET dados = excluded.dados, t = excluded.t")
+        .bind(key, d, now).run();
+      return json({ ok: true, t: now });
+    }
+    const r = await env.DB.prepare("SELECT dados, t FROM cfg_key WHERE key = ?").bind(key).first();
+    return json({ ok: true, dados: r ? r.dados : null, t: r ? r.t : 0 });
   }
 
   // ---- amigos
@@ -2927,7 +2949,8 @@ input[type=password]{font-family:var(--mono);text-transform:none}
   var MOT = {
     ok: ["ENTROU", "ok", "login"], renew: ["RENOVOU SOZINHO", "", "undo"], invalid: ["KEY ERRADA", "bad", "ban"],
     revoked: ["KEY REVOGADA", "bad", "ban"], expired: ["KEY VENCIDA", "warn", "clock"], blocked: ["APARELHO BLOQUEADO", "bad", "ban"],
-    device_limit: ["LIMITE DE APARELHOS", "warn", "phone"]
+    device_limit: ["LIMITE DE APARELHOS", "warn", "phone"], pirata: ["APP PIRATA (MODIFICADO)", "bad", "ban"],
+    manutencao: ["EM MANUTENÇÃO", "warn", "clock"]
   };
   function registros() {
     var box = h("div");

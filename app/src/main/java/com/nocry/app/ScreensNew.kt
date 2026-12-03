@@ -155,6 +155,7 @@ private fun bloqueioTexto(motivo: String): Pair<String, String> = when (motivo) 
     "blocked", "device_limit" -> "APARELHO BLOQUEADO" to "Este aparelho foi bloqueado nessa key. Você não pode usar o app. Fale com quem te passou a key."
     "expired" -> "KEY VENCIDA" to "Sua key venceu. Você não pode mais usar o app até renovar. Fale com quem te passou a key."
     "invalid" -> "KEY INVÁLIDA" to "Essa key não existe mais. Confira se digitou certo ou fale com quem te passou a key."
+    "pirata" -> "APP MODIFICADO" to "Esse NOCRY foi modificado por outra pessoa e não funciona. Baixe o app oficial com quem te passou a key."
     "manutencao" -> "EM MANUTENÇÃO" to "O app está em manutenção agora. Sua key continua salva — é só esperar, ele volta sozinho quando a manutenção acabar."
     else -> "CHAVE BLOQUEADA" to "Sua chave está bloqueada. Você não poderá usar o app. Fale com quem te passou a key."
 }
@@ -530,6 +531,28 @@ class EstudioScreen(a: MainActivity) : Screen(a) {
             cm.setPrimaryClip(android.content.ClipData.newPlainText("NOCRY visual", VisualSalvo.codigo()))
             Ui.toast(act, "Código copiado")
         })
+        val salvo = JeitoNaKey.quandoSalvou(act)
+        val quando = if (salvo > 0) java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(salvo)) else null
+        val naKey = Ui.item(c, "Salvo na sua key", (if (quando != null) "salvo em $quando" else "ainda não salvou") +
+            " · volta sozinho em outro celular · toque pra salvar agora · segure pra trazer de volta", R.drawable.ic_check, "salvar") {
+            Ui.toast(act, "salvando...")
+            val app = act.applicationContext
+            Bg.run({ JeitoNaKey.salvar(app, forcar = true) }) { ok -> Ui.toast(act, if (ok) "Salvo na sua key" else "Sem internet agora. Tente de novo."); redesenha() }
+        }
+        naKey.setOnLongClickListener {
+            Ui.dialogConfirma(act, "TRAZER DA KEY", "O app volta pro jeito que está salvo na sua key (tema, cores, arrumação e ajustes).", "TRAZER") {
+                val app = act.applicationContext
+                Bg.run({ JeitoNaKey.restaurar(app) }) { n ->
+                    when {
+                        n == null -> Ui.toast(act, "Sem internet agora. Tente de novo.")
+                        n == 0 -> Ui.toast(act, "Ainda não tem nada salvo na sua key")
+                        else -> { act.reaplica(); Ui.toast(act, "Pronto: voltou o jeito salvo na key") }
+                    }
+                }
+            }
+            true
+        }
+        itens.add(naKey)
         itens.add(Ui.item(c, "Usar um código", "cole o código que um amigo te mandou", R.drawable.ic_brush) {
             Ui.dialogTexto(act, "USAR UM CÓDIGO", "cole aqui o código NOCRY1:...") { s ->
                 val txt = VisualSalvo.deCodigo(s)
