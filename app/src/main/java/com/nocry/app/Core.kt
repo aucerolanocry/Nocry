@@ -30,9 +30,13 @@ object Const {
     const val AVISO_ATUALIZACOES = "Essas atualizações seguidas são pra corrigir bugs. Logo logo elas vão parar."
     /** novidades mostradas na 1ª vez que abre depois de atualizar (pra todo mundo) */
     val NOVIDADES = listOf(
-        "O ADB religa sozinho quando você troca de Wi-Fi ou liga o celular, e não trava mais quando a conexão cai.",
-        "Atalhos novos abaixo do Bot de fila: Ajuda (testar o app e falar com a staff), Amigos, Eventos, Caderninho das apostas e Partidas.",
+        "IA do NOCRY: toque na bolinha no meio da barra de baixo e peça do seu jeito, escrevendo ou falando. Segure a bolinha pra ela te ouvir.",
+        "Atalhos novos no início: Ajuda (testa o app com 1 toque e fala com a staff), Rank, Eventos, Caderninho das apostas e Partidas.",
+        "Partidas: quando você fecha o Free Fire, o app mostra quanto tempo jogou, quanto a bateria caiu, o calor e a memória.",
         "Bloco NOCRY no menu rápido do celular: liga e desliga o competitivo com 1 toque (arraste ele pro menu uma vez).",
+        "Temas novos no Estúdio: Inferno, Sangue e Morte, com efeito animado nos cartões.",
+        "O ADB religa sozinho quando você troca de Wi-Fi ou liga o celular, e não trava mais quando a conexão cai.",
+        "Instalar recursos não diz mais \"Tudo instalado\" enquanto ainda está instalando.",
     )
     /** novidades do bot de fila: só aparecem pra quem tem o bot (a key de dono). Vazio = nada novo no bot nesta versão */
     val NOVIDADES_BOT = emptyList<String>()
