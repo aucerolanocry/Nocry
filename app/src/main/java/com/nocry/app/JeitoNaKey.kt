@@ -24,7 +24,7 @@ object JeitoNaKey {
         "clicks_down", "clicks_up", "mc_cycles", "mc_dens", "mc_ff", "otm_auto", "otm_nivel", "otm_perf", "otm_comp", "otm_msg",
     )
     /** extras (guardados com "x_" na frente) */
-    private val CHAVES_X = setOf("x_efeito_forca", "x_ia_fonte2", "x_ia_fundo", "x_ia_nome2", "x_ia_falar", "x_partida_notif")
+    private val CHAVES_X = setOf("x_efeito_cartao", "x_efeito_forca", "x_ia_fonte2", "x_ia_fundo", "x_ia_nome2", "x_ia_falar", "x_partida_notif")
 
     private const val PREFS = "nocry"
     private const val SINC = "x_cfg_sinc"        // 1 = este celular já sincronizou com a key

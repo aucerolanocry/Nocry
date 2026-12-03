@@ -599,6 +599,10 @@ class HomeScreen(a: MainActivity) : Screen(a) {
                 Update.pendenteReal(act)?.let { act.mostraUpdateGate(it) }
             }, 12)
         }
+        // retrospectiva do ano (de 20/12 até 15/01)
+        if (Retro.temporada()) {
+            add(Ui.faixaAviso(c, "Sua Retrospectiva NOCRY ${Retro.ano()} chegou", "ver", Theme.luz1()) { act.abre(RetroScreen(act)) }, 12)
+        }
         // aviso do dono
         Comunidade.avisoParaMostrar()?.let { av ->
             val k = Ui.card(c, ligado = true)

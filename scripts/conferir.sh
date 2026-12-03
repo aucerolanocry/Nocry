@@ -18,7 +18,7 @@ adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null || tru
 adb logcat -G 16M >/dev/null 2>&1 || true
 adb logcat -c
 
-TELAS="home conexao bypass recursos comp ajustes testar otm otmver otmproteger otmmais estudio organizar estilos log sobre ajuda caderno partidas eventos amigos rank ia"
+TELAS="home conexao bypass recursos comp ajustes testar otm otmver otmproteger otmmais estudio organizar estilos log sobre ajuda caderno partidas eventos amigos rank retro ia"
 falhas=0
 confere() { # nome
   local nome=$1

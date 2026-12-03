@@ -450,9 +450,10 @@ class EstudioScreen(a: MainActivity) : Screen(a) {
             // os temas separados por tipo (antes era uma lista só com 30 temas misturados)
             val rank = setOf("bronze", "diamante", "mestre", "graomestre")
             listOf(
+                "de época" to Temas.lista.filter { it.id.startsWith("f_") && Temas.daEpoca(it.id) },
                 "futuristas" to Temas.lista.filter { it.id.startsWith("x_") },
                 "com efeito animado" to Temas.lista.filter { it.id.startsWith("t_") },
-                "clássicos" to Temas.lista.filter { !it.id.startsWith("x_") && !it.id.startsWith("t_") && it.id !in rank },
+                "clássicos" to Temas.lista.filter { !it.id.startsWith("x_") && !it.id.startsWith("t_") && !it.id.startsWith("f_") && it.id !in rank },
                 "do rank" to Temas.lista.filter { it.id in rank }
             ).filter { it.second.isNotEmpty() }.forEachIndexed { gi, (nome, l) ->
                 add(Ui.secao(c, nome), if (gi == 0) 14 else 24)

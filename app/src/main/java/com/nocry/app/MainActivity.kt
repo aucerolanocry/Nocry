@@ -531,6 +531,7 @@ class MainActivity : Activity() {
             "eventos" -> EventosScreen(this)
             "amigos" -> AmigosScreen(this)
             "rank" -> RankScreen(this)
+            "retro" -> RetroScreen(this)
             "estilos" -> EstilosScreen(this) {}
             "catalogo" -> CatalogoBotoesScreen(this)
             "ia" -> AssistenteScreen(this).also { tela ->
@@ -562,6 +563,7 @@ class MainActivity : Activity() {
             "amigos" -> AmigosScreen(this)
             "rank" -> RankScreen(this)
             "partidas" -> PartidasScreen(this)
+            "retro" -> RetroScreen(this)
             else -> return
         }
         if (pilha.lastOrNull()?.javaClass == t.javaClass) return
@@ -673,6 +675,7 @@ class MainActivity : Activity() {
         naFrente = true
         bg.retoma()
         try { Conquistas.marcaDia() } catch (_: Throwable) {}
+        try { if (!gate && License.valid()) Retro.talvezAvisar(applicationContext) } catch (_: Throwable) {}
         // IA: mostra a luz se ela está ouvindo; se o microfone ficou ligado da última vez, volta a ouvir sozinha
         try { if (!gate) SessaoIA.aoVoltar(this) } catch (_: Throwable) {}
         val updPendente = Update.pendente(applicationContext)

@@ -280,6 +280,8 @@ object Partida {
             .put("t", inicio).put("dur", dur).put("ff", if (pacote.endsWith("max")) "max" else "normal")
             .put("b0", batIni).put("b1", batMin).put("temp", tempMax.toDouble())
             .put("memBaixa", memBaixa).put("memMb", if (memMin == Long.MAX_VALUE) -1L else memMin / (1024 * 1024))
+        // retrospectiva do ano: a lista guarda só as últimas 30, então conta à parte
+        try { Retro.semeia(); Retro.contaPartida(inicio, dur) } catch (_: Throwable) {}
         val lista = lista()
         lista.put(o)
         val final = if (lista.length() > 30) JSONArray().also { n -> for (i in lista.length() - 30 until lista.length()) n.put(lista.get(i)) } else lista

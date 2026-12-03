@@ -136,13 +136,27 @@ object Temas {
         Tema("t_vazio", "Vazio", "Buraco negro girando", 0xFFC9A0FF.toInt(), 0xFFFF6BD8.toInt(), 0xFF05030A.toInt(), "vidro", "bricolage", 24, 1, 65, 55, "vazio", efeito = "vazio", blur = 0),
         Tema("t_morte", "Morte", "Caveiras e névoa", 0xFFE8E2D4.toInt(), 0xFFB3121F.toInt(), 0xFF050505.toInt(), "contorno", "bigs", 6, 1, 45, 80, "caveiras", efeito = "morte", blur = 0),
         Tema("t_diamante", "Diamante", "Luz arco-íris e brilhos nos cartões", 0xFF9EF6FF.toInt(), 0xFFFF8AF0.toInt(), 0xFF070812.toInt(), "vidro", "outfit", 22, 1, 60, 55, "neve", efeito = "diamante", blur = 0),
+        // temas de época: só aparecem no Estúdio no período deles (quem já está usando continua com ele)
+        Tema("f_natal", "Natal", "Neve, vermelho e verde · só em dezembro", 0xFFFF3B4A.toInt(), 0xFF2ECC71.toInt(), 0xFF070A08.toInt(), "vidro", "gloock", 20, 1, 60, 60, "neve", efeito = "gelo", blur = 0),
+        Tema("f_anonovo", "Ano Novo", "Dourado e brilhos · até 10 de janeiro", 0xFFFFD36B.toInt(), 0xFFFFF1C2.toInt(), 0xFF0A0804.toInt(), "contorno", "orbitron", 14, 1, 75, 62, "ouro", efeito = "diamante", blur = 0),
         Tema("t_neon", "Neon City", "Sol listrado e chão neon andando", 0xFFFF3CAC.toInt(), 0xFF22E4FF.toInt(), 0xFF07040F.toInt(), "contorno", "orbitron", 12, 1, 85, 70, "grade", efeito = "neon", scanner = true, blur = 0),
     )
 
     fun get(id: String): Tema = lista.firstOrNull { it.id == id } ?: lista[0]
 
     /** temas novos: ficam no fim da lista com o selo NOVO */
-    fun novo(id: String) = id.startsWith("t_") || id.startsWith("x_")
+    fun novo(id: String) = id.startsWith("t_") || id.startsWith("x_") || id.startsWith("f_")
+
+    /** tema de época está no período dele? (Natal: dezembro inteiro; Ano Novo: 26/12 até 10/01) */
+    fun daEpoca(id: String, agora: java.util.Calendar = java.util.Calendar.getInstance()): Boolean {
+        val mes = agora.get(java.util.Calendar.MONTH)
+        val dia = agora.get(java.util.Calendar.DAY_OF_MONTH)
+        return when (id) {
+            "f_natal" -> mes == java.util.Calendar.DECEMBER
+            "f_anonovo" -> (mes == java.util.Calendar.DECEMBER && dia >= 26) || (mes == java.util.Calendar.JANUARY && dia <= 10)
+            else -> true
+        }
+    }
 
     /** aplica o tema: cores, formato, fonte e fundo animado. Video/imagem escolhidos pelo usuario continuam. */
     fun aplica(t: Tema) {
