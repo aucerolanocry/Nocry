@@ -15,6 +15,8 @@ adb shell settings put global animator_duration_scale 0
 # o emulador às vezes mostra "Pixel Launcher isn't responding" por cima de tudo: esconde esses avisos do sistema
 adb shell settings put global hide_error_dialogs 1
 adb shell settings put global anr_show_background 0
+# o launcher do emulador trava (sem placa de vídeo) e abre "não está respondendo" por cima dos vídeos: desliga ele
+adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher >/dev/null 2>&1 || true
 # notificações liberadas e sem a tela de economia de bateria no caminho
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null || true
 

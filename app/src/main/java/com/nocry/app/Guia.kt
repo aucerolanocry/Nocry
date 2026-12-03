@@ -75,7 +75,11 @@ class GuiaScreen(a: MainActivity) : Screen(a) {
         Build.VERSION.SDK_INT < 33 || act.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     /** 0 boas-vindas · 1 opções do desenvolvedor · 2 depuração sem fio · 3 parear · 4 liberar o app · 5 pronto */
+    private val abriu = System.currentTimeMillis()
+
     private fun passo(): Int {
+        // prévia (vídeo das novidades): passa sozinho por todos os passos, um a cada 4 s
+        if (BuildConfig.PREVIEW) return (((System.currentTimeMillis() - abriu) / 4000L) % 6).toInt()
         if (!comecou && !Adb.connected) return 0
         return when {
             Adb.connected && Sys.hasWriteSecure() -> 5
