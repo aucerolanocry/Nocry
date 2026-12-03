@@ -160,6 +160,7 @@ object Temas {
 
     /** aplica o tema: cores, formato, fonte e fundo animado. Video/imagem escolhidos pelo usuario continuam. */
     fun aplica(t: Tema) {
+        if (Prefs.tema != t.id) Conta.conta("tema")
         Prefs.tema = t.id
         Prefs.accent = t.c1
         Prefs.accent2 = t.c2

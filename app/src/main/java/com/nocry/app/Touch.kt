@@ -75,7 +75,7 @@ object Comp {
         val antes = Prefs.compFlag
         if (ok) Prefs.compFlag = true
         NLog.add("comp", "ativar ok=$ok ${Toque.lido()}")
-        if (ok && !antes) Presenca.evento("modo_on", "MODO COMPETITIVO")
+        if (ok && !antes) { Presenca.evento("modo_on", "MODO COMPETITIVO"); Conta.conta("comp") }
         return ok
     }
 

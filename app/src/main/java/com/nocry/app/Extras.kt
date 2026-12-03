@@ -295,6 +295,7 @@ object Partida {
         NLog.add("partida", "Free Fire fechou (" + (dur / 60000) + " min)")
         Comunidade.versao++
         if (dur < 2 * 60_000) return            // abriu e fechou rápido: não vale relatório
+        Conta.conta("partidas")
         val o = JSONObject()
             .put("t", inicio).put("dur", dur).put("ff", if (pacote.endsWith("max")) "max" else "normal")
             .put("b0", batIni).put("b1", batMin).put("temp", tempMax.toDouble())
@@ -344,6 +345,7 @@ object Caderno {
         synchronized(trava) {
             val a = ler()
             for (i in 0 until a.length()) if (a.optJSONObject(i)?.optString("id") == id) return
+            Conta.conta("salas")
             a.put(JSONObject().put("id", id).put("t", System.currentTimeMillis()).put("org", org).put("fila", fila)
                 .put("v", valorDe(fila)).put("r", ""))
             val final = if (a.length() > 500) JSONArray().also { n -> for (i in a.length() - 500 until a.length()) n.put(a.get(i)) } else a
@@ -464,7 +466,8 @@ object Caderno {
 object Rank {
     class Linha(val apelido: String, val vit: Int, val der: Int, val valor: Double, val byp: Int, val seq: Int, val eu: Boolean,
                 val uso: Int = 0, val dono: Boolean = false, val frase: String = "",
-                val jog: Double = 0.0, val salas: Int = 0, val vals: Map<Double, Int> = emptyMap(), val estilo: String = "ouro")
+                val jog: Double = 0.0, val salas: Int = 0, val vals: Map<Double, Int> = emptyMap(), val estilo: String = "ouro",
+                val pid: String = "", val nivel: Int = 0, val vet: Int = 0, val mold: String = "", val fv: Long = 0)
 
     /** tempo com o app aberto (em ms), no total e no mês */
     fun contaUso(ms: Long) {
@@ -493,6 +496,7 @@ object Rank {
 
     /** bypass aplicado: conta no total e no mês */
     fun contaBypass() {
+        Conta.conta("byp")
         Prefs.gravaNum("byp_total", Prefs.lerNum("byp_total") + 1)
         val m = mesAtual()
         if (Prefs.extraTxt("byp_mes_de") != m) { Prefs.extraTxt("byp_mes_de", m); Prefs.gravaNum("byp_mes", 0) }
@@ -538,7 +542,8 @@ object Rank {
                 o.optDouble("jog", 0.0), o.optInt("salas"), try {
                     val v = JSONObject(o.optString("vals", "{}"))
                     v.keys().asSequence().mapNotNull { k -> k.toDoubleOrNull()?.let { it to v.optInt(k) } }.toMap()
-                } catch (_: Throwable) { emptyMap() }, o.optString("estilo").ifEmpty { "ouro" })
+                } catch (_: Throwable) { emptyMap() }, o.optString("estilo").ifEmpty { "ouro" },
+                o.optString("pid"), o.optInt("nivel"), o.optInt("vet"), o.optString("mold"), o.optLong("fv"))
         } }
     }
 }
@@ -555,6 +560,7 @@ object Conquistas {
         val dias = (Prefs.extraTxt("dias") ?: "").split(',').filter { it.length == 8 }.toMutableList()
         if (dias.lastOrNull() == hoje) return
         dias.add(hoje)
+        Conta.conta("dias")
         Prefs.extraTxt("dias", dias.takeLast(60).joinToString(","))
     }
 
@@ -900,6 +906,7 @@ class AjudaScreen(a: MainActivity) : Screen(a) {
     private fun testar() {
         if (testando) return
         testando = true
+        Conta.conta("teste")
         redesenha()
         Bg.io {
             val r = try { Diag.rodar(act) } catch (_: Throwable) { emptyList() }
@@ -1048,6 +1055,20 @@ class RankScreen(a: MainActivity) : Screen(a) {
             sb.append("VALORES JOGADOS\n")
             for ((v, n) in r.vals.entries.sortedByDescending { it.key }) sb.append("R$ ${String.format(br, "%.2f", v)}  ·  ${n}x\n")
         }
+        if (r.nivel > 0) sb.insert(0, "Nível ${r.nivel}" + (Conta.selo(r.vet)?.let { " · $it" } ?: "") + "\n")
+        // dono e staff podem tirar a foto de alguém do rank (foto imprópria)
+        if ((License.isOwner() || License.isStaff()) && !r.eu && r.fv > 0 && r.pid.isNotEmpty()) {
+            Ui.dialogEscolha(act, r.apelido.uppercase(), listOf("Ver valores jogados", "Tirar a foto dessa pessoa do rank")) { o ->
+                if (o == 0) Ui.dialogAviso(act, r.apelido.uppercase(), sb.toString().trim(), "FECHAR") {}
+                else Ui.dialogConfirma(act, "TIRAR A FOTO?", "A foto de ${r.apelido} some do rank pra todo mundo.", "TIRAR") {
+                    val app = act.applicationContext
+                    Bg.run({ Comunidade.x(app, "ct_foto_tirar", JSONObject().put("pid", r.pid))?.optBoolean("ok") == true }) { ok ->
+                        Ui.toast(act, if (ok) "Foto tirada" else "Não deu certo"); if (ok) carregar()
+                    }
+                }
+            }
+            return
+        }
         Ui.dialogAviso(act, r.apelido.uppercase(), sb.toString().trim(), "FECHAR") {}
     }
 
@@ -1058,8 +1079,13 @@ class RankScreen(a: MainActivity) : Screen(a) {
         h.gravity = Gravity.CENTER_VERTICAL
         val cor = when (pos) { 1 -> 0xFFFFD54A.toInt(); 2 -> 0xFFD7DCE6.toInt(); 3 -> 0xFFE0A26A.toInt(); else -> Ui.MUTED }
         h.addView(Ui.text(c, "${pos}º", if (pos <= 3) 18f else 14f, cor, true, mono = true), LinearLayout.LayoutParams(Ui.dp(c, 40), ViewGroup.LayoutParams.WRAP_CONTENT))
+        // foto com a moldura (ou a inicial do apelido)
+        val av = AvatarRank(c, r.apelido, r.mold)
+        h.addView(av, LinearLayout.LayoutParams(Ui.dp(c, 38), Ui.dp(c, 38)).also { it.rightMargin = Ui.dp(c, 10) })
+        if (r.fv > 0) Conta.fotoDe(c, r.pid, r.fv) { b -> if (b != null) av.foto = b }
         val col = Ui.vbox(c)
         col.addView(Ui.text(c, r.apelido + if (r.eu) " (você)" else "", 14f, Ui.TEXT, true).also { t -> Ui.umaLinha(t, 10) })
+        if (r.nivel > 0) col.addView(Ui.text(c, "nível ${r.nivel}" + (Conta.selo(r.vet)?.let { " · ★ $it" } ?: ""), 10f, Theme.luz1(), true), Ui.lp(top = 2, c = c))
         col.addView(Ui.text(c, "${r.der} derrotas" + (if (r.seq >= 2) " · ${r.seq} vitórias seguidas" else ""), 10f, Ui.MUTED), Ui.lp(top = 2, c = c))
         h.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         k.addView(h)
@@ -1146,6 +1172,7 @@ class RankScreen(a: MainActivity) : Screen(a) {
             Ui.clique(b) { Ui.dialogEscolha(act, "ORDENAR POR", nomes.map { it.second }) { i -> por = nomes[i].first; carregar() } }
             add(b, 8)
         }
+        add(Ui.faixaAviso(c, "Moedas NOCRY: ${Conta.moedas()} · missões da semana e molduras", "abrir", Theme.luz1()) { act.abre(ContaScreen(act)) }, 10)
         add(Ui.text(c, "Toque numa pessoa pra ver todos os valores que ela jogou.", 10f, Ui.MUTED), 6)
         val l = linhas
         when {

@@ -1464,6 +1464,7 @@ class AssistenteScreen(a: MainActivity) : Screen(a) {
         val ouvindo = SessaoIA.ligada
         if (ouvindo) SessaoIA.pausar() else Voz.parar()
         Assistente.anotar(true, if (img != null) "📷 $t" else t)
+        Conta.conta("ia")
         redesenha()
         val c = act.applicationContext
         // o pedido roda fora da tela: pode sair da conversa ou minimizar o app que ela continua e faz o que você mandou

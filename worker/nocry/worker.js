@@ -881,16 +881,19 @@ async function extrasRoute(req, env, ip) {
     if (per !== "geral" && !/^20\d\d-\d\d$/.test(per)) return json({ ok: false, reason: "per" });
     const ordem = b.por === "byp" ? "r.byp DESC, r.vit DESC" : b.por === "valor" ? "r.valor DESC, r.vit DESC" : b.por === "uso" ? "r.uso DESC, r.vit DESC" : b.por === "jog" ? "r.jog DESC, r.vit DESC" : "r.vit DESC, r.valor DESC";
     // o dono fica sempre em 1º (com o perfil especial); o resto segue a ordem escolhida
+    await garanteConta(env);
     const rows = (await env.DB.prepare(
-      "SELECT r.key, r.dev, r.apelido, r.vit, r.der, r.valor, r.byp, r.seq, r.uso, r.frase, r.jog, r.salas, r.vals, r.estilo, (r.key = 'OWNER' OR k.role = 'owner') AS dono " +
-      "FROM rank r LEFT JOIN keys k ON k.key = r.key WHERE r.per = ? AND (r.vit > 0 OR r.der > 0 OR r.byp > 0 OR r.uso > 0 OR r.key = 'OWNER' OR k.role = 'owner') " +
+      "SELECT r.key, r.dev, r.apelido, r.vit, r.der, r.valor, r.byp, r.seq, r.uso, r.frase, r.jog, r.salas, r.vals, r.estilo, (r.key = 'OWNER' OR k.role = 'owner') AS dono, " +
+      "c.pid, c.xp, c.moldura AS mold, c.foto_t AS fv, k.created_at AS criada " +
+      "FROM rank r LEFT JOIN keys k ON k.key = r.key LEFT JOIN conta c ON c.key = r.key WHERE r.per = ? AND (r.vit > 0 OR r.der > 0 OR r.byp > 0 OR r.uso > 0 OR r.key = 'OWNER' OR k.role = 'owner') " +
       "ORDER BY dono DESC, " + ordem + " LIMIT 60"
     ).bind(per).all()).results;
     let jaDono = false;
     const lista = [];
     for (const r of rows) {
       if (r.dono) { if (jaDono) continue; jaDono = true; }
-      lista.push({ apelido: r.apelido, vit: r.vit, der: r.der, valor: r.valor, byp: r.byp, seq: r.seq, uso: r.uso || 0, dono: !!r.dono, frase: r.dono ? (r.frase || "") : "", jog: r.jog || 0, salas: r.salas || 0, vals: r.vals || "{}", estilo: r.dono ? (r.estilo || "ouro") : "", eu: r.key === key && r.dev === dev });
+      lista.push({ apelido: r.apelido, vit: r.vit, der: r.der, valor: r.valor, byp: r.byp, seq: r.seq, uso: r.uso || 0, dono: !!r.dono, frase: r.dono ? (r.frase || "") : "", jog: r.jog || 0, salas: r.salas || 0, vals: r.vals || "{}", estilo: r.dono ? (r.estilo || "ouro") : "", eu: r.key === key && r.dev === dev,
+        pid: r.pid || "", nivel: nivelDe(r.xp || 0), vet: mesesDesde(r.criada, now), mold: r.mold || "", fv: r.fv || 0 });
       if (lista.length >= 50) break;
     }
     return json({ ok: true, lista });
@@ -920,6 +923,9 @@ async function extrasRoute(req, env, ip) {
     await env.DB.prepare("INSERT OR IGNORE INTO inscritos (evento, key, dev, apelido, t) VALUES (?, ?, ?, ?, ?)").bind(id, key, dev, clean(b.apelido, 24), now).run();
     return json({ ok: true });
   }
+
+  // ---- conta: moedas, nível, missões, dias seguidos, veterano, molduras e foto do rank
+  if (op.startsWith("ct_")) return await contaRoute(env, a, b, op, key, dev, now);
 
   // ---- jeito do app salvo na key (tema, cores, arrumação, ajustes): volta sozinho em outro celular ou ao reinstalar
   if (op === "cfg_salvar" || op === "cfg_pegar") {
@@ -1539,6 +1545,147 @@ async function ouvirGroq(env, audioB64, dica, ms) {
  *  Guarda o que funcionou pra não errar de novo. Sem ajuste nenhum ele pensa no "medium" e fica lento. */
 const NIVEIS_GEMINI = ["minimal", "low"];
 const geminiNivel = {};
+
+// ---------------------------------------------------------------- conta: moedas, nível, missões, veterano, molduras, foto
+// Tudo que vale moeda é conferido aqui no servidor: cada prêmio só sai uma vez (tabela conta_premio).
+let contaOk = false;
+async function garanteConta(env) {
+  if (contaOk) return;
+  await env.DB.batch([
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS conta (key TEXT PRIMARY KEY, pid TEXT, moedas INTEGER NOT NULL DEFAULT 0, xp INTEGER NOT NULL DEFAULT 0, moldura TEXT NOT NULL DEFAULT '', molduras TEXT NOT NULL DEFAULT '[]', foto TEXT, foto_t INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL DEFAULT 0)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS conta_premio (key TEXT NOT NULL, id TEXT NOT NULL, moedas INTEGER NOT NULL, t INTEGER NOT NULL, PRIMARY KEY (key, id))")
+  ]);
+  contaOk = true;
+}
+/** nível pela experiência (toda moeda ganha vira experiência): 0→1, 25→2, 100→3, 225→4 ... */
+function nivelDe(xp) { return Math.floor(Math.sqrt(Math.max(0, xp) / 25)) + 1; }
+function xpDoNivel(n) { return 25 * (n - 1) * (n - 1); }
+function mesesDesde(t, now) { t = Number(t) || 0; return t > 0 ? Math.max(0, Math.floor((now - t) / (30 * 86400000))) : 0; }
+/** semana no padrão ISO, no horário de Brasília: "2026-49" */
+function semanaBR(t) {
+  const d = new Date(t - 3 * 3600000);
+  const u = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const dia = u.getUTCDay() || 7;
+  u.setUTCDate(u.getUTCDate() + 4 - dia);
+  const ini = new Date(Date.UTC(u.getUTCFullYear(), 0, 1));
+  const n = Math.ceil(((u - ini) / 86400000 + 1) / 7);
+  return u.getUTCFullYear() + "-" + (n < 10 ? "0" : "") + n;
+}
+function diaBR(t) { return new Date(t - 3 * 3600000).toISOString().slice(0, 10).replace(/-/g, ""); }
+const MISSOES = [
+  { id: "partidas5", nome: "Jogue 5 partidas de Free Fire", meta: 5, tipo: "partidas", moedas: 40 },
+  { id: "bypass3", nome: "Use o bypass 3 vezes", meta: 3, tipo: "byp", moedas: 30 },
+  { id: "dias4", nome: "Abra o app em 4 dias diferentes", meta: 4, tipo: "dias", moedas: 30 },
+  { id: "ia3", nome: "Peça 3 coisas pra IA", meta: 3, tipo: "ia", moedas: 25 },
+  { id: "teste1", nome: "Teste o app na Ajuda", meta: 1, tipo: "teste", moedas: 15 },
+  { id: "comp2", nome: "Ligue o modo competitivo 2 vezes", meta: 2, tipo: "comp", moedas: 25 },
+  { id: "salas5", nome: "Jogue 5 salas pelo bot de fila", meta: 5, tipo: "salas", moedas: 40 },
+  { id: "tema1", nome: "Troque o tema no Estúdio", meta: 1, tipo: "tema", moedas: 15 },
+  { id: "partidas10", nome: "Jogue 10 partidas de Free Fire", meta: 10, tipo: "partidas", moedas: 70 },
+  { id: "salas10", nome: "Jogue 10 salas pelo bot de fila", meta: 10, tipo: "salas", moedas: 70 }
+];
+/** as 4 missões da semana (mudam toda segunda-feira) */
+function missoesDe(sem) {
+  const n = Number(sem.split("-")[1]) || 1, ano = Number(sem.split("-")[0]) || 2026;
+  const ini = (n * 3 + ano) % MISSOES.length, out = [];
+  for (let i = 0; out.length < 4 && i < MISSOES.length; i++) {
+    const m = MISSOES[(ini + i * 3) % MISSOES.length];
+    if (!out.some((x) => x.id === m.id || x.tipo === m.tipo)) out.push(m);
+  }
+  return out;
+}
+const MOLDURAS = { ouro: 200, neon: 300, fogo: 400, gelo: 400, sangue: 500, diamante: 800 };
+const PREMIO_DIA = 5, PREMIO_SEQ7 = 40, PREMIO_SEQ30 = 150;
+
+async function contaRoute(env, a, b, op, key, dev, now) {
+  await garanteConta(env);
+  let c = await env.DB.prepare("SELECT * FROM conta WHERE key = ?").bind(key).first();
+  if (!c) {
+    const pid = (await sha256hex("pid|" + key)).slice(0, 12);
+    await env.DB.prepare("INSERT OR IGNORE INTO conta (key, pid, t) VALUES (?, ?, ?)").bind(key, pid, now).run();
+    c = await env.DB.prepare("SELECT * FROM conta WHERE key = ?").bind(key).first();
+  }
+  const sem = semanaBR(now), hoje = diaBR(now);
+  const estado = async () => {
+    const cc = await env.DB.prepare("SELECT * FROM conta WHERE key = ?").bind(key).first();
+    const pegos = (await env.DB.prepare("SELECT id FROM conta_premio WHERE key = ? AND t > ?").bind(key, now - 40 * 86400000).all()).results.map((r) => r.id);
+    let criada = 0;
+    try { const kr = await env.DB.prepare("SELECT created_at FROM keys WHERE key = ?").bind(key).first(); criada = kr ? kr.created_at : 0; } catch (e) {}
+    const nivel = nivelDe(cc.xp);
+    let mols = []; try { mols = JSON.parse(cc.molduras || "[]"); } catch (e) {}
+    return {
+      ok: true, moedas: cc.moedas, xp: cc.xp, nivel, xp_nivel: xpDoNivel(nivel), xp_prox: xpDoNivel(nivel + 1),
+      vet: mesesDesde(criada, now), pid: cc.pid, moldura: cc.moldura, molduras: mols, precos: MOLDURAS, foto_t: cc.foto_t || 0,
+      semana: sem, hoje, dia_pego: pegos.indexOf("dia_" + hoje) >= 0,
+      missoes: missoesDe(sem).map((m) => Object.assign({}, m, { pego: pegos.indexOf("m_" + sem + "_" + m.id) >= 0 })),
+      seq7_pego: pegos.indexOf("seq7_" + sem) >= 0, seq30_pego: pegos.indexOf("seq30_" + hoje.slice(0, 6)) >= 0,
+      premios: { dia: PREMIO_DIA, seq7: PREMIO_SEQ7, seq30: PREMIO_SEQ30 }
+    };
+  };
+  if (op === "ct_ver") return json(await estado());
+
+  if (op === "ct_premio") {
+    const id = String(b.id || "");
+    let moedas = 0;
+    if (id === "dia_" + hoje) moedas = PREMIO_DIA;
+    else if (id === "seq7_" + sem && Number(b.seq) >= 7) moedas = PREMIO_SEQ7;
+    else if (id === "seq30_" + hoje.slice(0, 6) && Number(b.seq) >= 30) moedas = PREMIO_SEQ30;
+    else {
+      const mm = /^m_(\d{4}-\d{2})_([a-z0-9]+)$/.exec(id);
+      if (mm && mm[1] === sem) {
+        const m = missoesDe(sem).find((x) => x.id === mm[2]);
+        if (m && Number(b.prog) >= m.meta) moedas = m.moedas;
+      }
+    }
+    if (!moedas) return json({ ok: false, reason: "premio" });
+    const r = await env.DB.prepare("INSERT OR IGNORE INTO conta_premio (key, id, moedas, t) VALUES (?, ?, ?, ?)").bind(key, id, moedas, now).run();
+    if (!r.meta || !r.meta.changes) return json({ ok: false, reason: "ja_pegou" });
+    await env.DB.prepare("UPDATE conta SET moedas = moedas + ?, xp = xp + ?, t = ? WHERE key = ?").bind(moedas, moedas, now, key).run();
+    const e = await estado(); e.ganhou = moedas;
+    return json(e);
+  }
+
+  if (op === "ct_moldura") {
+    const id = String(b.id || "");
+    let mols = []; try { mols = JSON.parse(c.molduras || "[]"); } catch (e) {}
+    if (id === "") { await env.DB.prepare("UPDATE conta SET moldura = '' WHERE key = ?").bind(key).run(); return json(await estado()); }
+    if (!(id in MOLDURAS)) return json({ ok: false, reason: "moldura" });
+    if (mols.indexOf(id) < 0) {
+      const preco = MOLDURAS[id];
+      // compra: só tira as moedas se tiver o suficiente (numa conta só, sem ficar negativo)
+      const r = await env.DB.prepare("UPDATE conta SET moedas = moedas - ? WHERE key = ? AND moedas >= ?").bind(preco, key, preco).run();
+      if (!r.meta || !r.meta.changes) return json({ ok: false, reason: "sem_moedas" });
+      mols.push(id);
+    }
+    await env.DB.prepare("UPDATE conta SET molduras = ?, moldura = ? WHERE key = ?").bind(JSON.stringify(mols), id, key).run();
+    return json(await estado());
+  }
+
+  if (op === "ct_foto") {
+    if (b.apagar) { await env.DB.prepare("UPDATE conta SET foto = NULL, foto_t = 0 WHERE key = ?").bind(key).run(); return json(await estado()); }
+    const img = String(b.img || "");
+    if (img.length < 200 || img.length > 60000 || !/^[A-Za-z0-9+/=]+$/.test(img)) return json({ ok: false, reason: "foto" });
+    await env.DB.prepare("UPDATE conta SET foto = ?, foto_t = ? WHERE key = ?").bind(img, now, key).run();
+    return json(await estado());
+  }
+
+  if (op === "ct_foto_de") {
+    const pid = String(b.pid || "");
+    if (!/^[a-f0-9]{12}$/.test(pid)) return json({ ok: false, reason: "pid" });
+    const r = await env.DB.prepare("SELECT foto, foto_t FROM conta WHERE pid = ?").bind(pid).first();
+    return json({ ok: true, img: r && r.foto ? r.foto : "", t: r ? r.foto_t || 0 : 0 });
+  }
+
+  // dono ou staff tiram a foto de alguém do rank (foto imprópria)
+  if (op === "ct_foto_tirar") {
+    if (a.rec.role !== "owner" && a.rec.role !== "staff") return json({ ok: false, reason: "denied" }, 403);
+    const pid = String(b.pid || "");
+    if (!/^[a-f0-9]{12}$/.test(pid)) return json({ ok: false, reason: "pid" });
+    await env.DB.prepare("UPDATE conta SET foto = NULL, foto_t = 0 WHERE pid = ?").bind(pid).run();
+    return json({ ok: true });
+  }
+  return json({ ok: false, reason: "op" });
+}
 
 // ---------------------------------------------------------------- atendente automático do suporte
 // A IA responde primeiro no "Falar com a staff". Não atropela a staff: se uma pessoa da staff respondeu nos

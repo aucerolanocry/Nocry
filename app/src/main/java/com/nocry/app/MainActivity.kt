@@ -532,6 +532,7 @@ class MainActivity : Activity() {
             "amigos" -> AmigosScreen(this)
             "rank" -> RankScreen(this)
             "retro" -> RetroScreen(this)
+            "conta" -> ContaScreen(this)
             "guia" -> GuiaScreen(this)
             "historico" -> HistoricoScreen(this)
             "estilos" -> EstilosScreen(this) {}
@@ -566,6 +567,7 @@ class MainActivity : Activity() {
             "rank" -> RankScreen(this)
             "partidas" -> PartidasScreen(this)
             "retro" -> RetroScreen(this)
+            "conta" -> ContaScreen(this)
             else -> return
         }
         if (pilha.lastOrNull()?.javaClass == t.javaClass) return
@@ -587,6 +589,7 @@ class MainActivity : Activity() {
             "caderno" -> CadernoScreen(this)
             "partidas" -> PartidasScreen(this)
             "retro" -> RetroScreen(this)
+            "conta" -> ContaScreen(this)
             "guia" -> GuiaScreen(this)
             "historico" -> HistoricoScreen(this)
             "bot" -> SniperScreen(this)
@@ -607,6 +610,7 @@ class MainActivity : Activity() {
         try { JeitoNaKey.aoEntrar(this) } catch (_: Throwable) {}
         // 1ª vez com a key e o ADB nunca conectou: abre o passo a passo
         try { Guia.talvezAbrir(this) } catch (_: Throwable) {}
+        try { Conta.aoAbrir(this) } catch (_: Throwable) {}
     }
 
     // ------------------------------------------------------------------ telas
@@ -704,6 +708,7 @@ class MainActivity : Activity() {
         bg.retoma()
         try { Conquistas.marcaDia() } catch (_: Throwable) {}
         try { if (!gate && License.valid()) Retro.talvezAvisar(applicationContext) } catch (_: Throwable) {}
+        try { if (!gate) { val app = applicationContext; Bg.io { try { Conta.conferePassou(app) } catch (_: Throwable) {} } } } catch (_: Throwable) {}
         // IA: mostra a luz se ela está ouvindo; se o microfone ficou ligado da última vez, volta a ouvir sozinha
         try { if (!gate) SessaoIA.aoVoltar(this) } catch (_: Throwable) {}
         val updPendente = Update.pendente(applicationContext)
