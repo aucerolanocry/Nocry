@@ -46,6 +46,13 @@ object Const {
         Nov("Lembrete de pausa: a cada 2 horas seguidas de Free Fire, o app avisa pra descansar (dá pra desligar em Partidas)."),
         Nov("Em Sobre, \"O que mudou\" mostra as novidades de cada versão.", "", "historico"),
         Nov("Manutenção marcada: quando a staff marcar, aparece no início a hora certinha."),
+        Nov("Moedas NOCRY: ganhe moedas abrindo o app, nas missões da semana e jogando dias seguidos. Suba de nível e ganhe o selo de veterano.", "nov_conta.mp4", "conta"),
+        Nov("Rank com foto e moldura: sua foto do perfil aparece no rank, com moldura comprada com moedas. E o app avisa quando alguém te passa.", "", "rank"),
+        Nov("Loja NOCRY: renove a key ou pegue o Plano VIP pelo pix, mandando o comprovante no app. VIP tem temas exclusivos e selo no rank.", "nov_loja.mp4", "loja"),
+        Nov("Galeria de temas: veja os visuais que a galera montou, curta e use com um toque. Poste o seu pelo Estúdio.", "nov_galeria.mp4", "galeria"),
+        Nov("Sorteio ao vivo: entre com um toque e veja a roleta girar no app na hora do sorteio.", "nov_sorteio.mp4", "sorteio"),
+        Nov("Compartilhar: poste o resumo da partida (em Partidas) ou a sua posição no rank como imagem."),
+        Nov("Key perto de vencer: o início avisa e leva direto pra renovar."),
     )
     /** novidades do bot de fila (o bot é de todo mundo com key). Vazio = nada novo no bot nesta versão */
     val NOVIDADES_BOT = listOf(

@@ -569,6 +569,7 @@ class EstudioScreen(a: MainActivity) : Screen(a) {
             true
         }
         itens.add(naKey)
+        itens.add(Ui.item(c, "Galeria da comunidade", "visuais que a galera montou · poste o seu", R.drawable.ic_image) { act.abre(GaleriaScreen(act)) })
         itens.add(Ui.item(c, "Usar um código", "cole o código que um amigo te mandou", R.drawable.ic_brush) {
             Ui.dialogTexto(act, "USAR UM CÓDIGO", "cole aqui o código NOCRY1:...") { s ->
                 val txt = VisualSalvo.deCodigo(s)

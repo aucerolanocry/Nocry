@@ -144,7 +144,7 @@ class MainActivity : Activity() {
             if (updPendente != null) mostraUpdateGate(updPendente)
             // durante a intro nao abre a key por baixo (ela so aparece quando a intro termina)
             else if (intro == null && !gate && !License.valid()) mostraGate()
-            else if (!gate) atual()?.tick()
+            else if (!gate) { atual()?.tick(); try { Sorteio.talvezMostrar(this@MainActivity) } catch (_: Throwable) {} }
             else if (Prefs.licBloqueio == "manutencao") Bg.io { License.tick(applicationContext) }   // na tela de manutenção segue conferindo pra voltar sozinho
             h.postDelayed(this, 1200)
         }
@@ -534,6 +534,8 @@ class MainActivity : Activity() {
             "retro" -> RetroScreen(this)
             "conta" -> ContaScreen(this)
             "loja" -> LojaScreen(this)
+            "sorteio" -> SorteioScreen(this)
+            "galeria" -> GaleriaScreen(this)
             "revenda" -> RevendaScreen(this)
             "guia" -> GuiaScreen(this)
             "historico" -> HistoricoScreen(this)
@@ -571,6 +573,8 @@ class MainActivity : Activity() {
             "retro" -> RetroScreen(this)
             "conta" -> ContaScreen(this)
             "loja" -> LojaScreen(this)
+            "sorteio" -> SorteioScreen(this)
+            "galeria" -> GaleriaScreen(this)
             "revenda" -> RevendaScreen(this)
             else -> return
         }
@@ -595,6 +599,8 @@ class MainActivity : Activity() {
             "retro" -> RetroScreen(this)
             "conta" -> ContaScreen(this)
             "loja" -> LojaScreen(this)
+            "sorteio" -> SorteioScreen(this)
+            "galeria" -> GaleriaScreen(this)
             "revenda" -> RevendaScreen(this)
             "guia" -> GuiaScreen(this)
             "historico" -> HistoricoScreen(this)

@@ -574,6 +574,10 @@ class HomeScreen(a: MainActivity) : Screen(a) {
     private fun avisos(c: android.content.Context) {
         // favoritos fixados pela pessoa (Organizar início): fileira no topo. Sem favorito, nada muda
         Favoritos.fileira(act)?.let { add(it, 12) }
+        // sorteio ao vivo valendo: atalho pra entrar
+        Sorteio.atual?.takeIf { it.optString("status") == "aberto" }?.let { s ->
+            add(Ui.faixaAviso(c, "Sorteio valendo: ${s.optString("premio")}" + if (s.optBoolean("eu")) " · você está dentro" else "", if (s.optBoolean("eu")) "ver" else "entrar", Theme.luz1()) { act.abre(SorteioScreen(act)) }, 12)
+        }
         // key perto de vencer: atalho pra renovar na Loja
         run {
             val exp = License.expira()

@@ -278,6 +278,11 @@ async function init(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS revenda (key TEXT PRIMARY KEY, nome TEXT NOT NULL, creditos INTEGER NOT NULL DEFAULT 0, vendidas INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS revenda_keys (k TEXT PRIMARY KEY, rev TEXT NOT NULL, dias INTEGER NOT NULL, label TEXT, t INTEGER NOT NULL)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS revenda_keys_rev ON revenda_keys (rev, t)"),
+    // galeria de temas da comunidade e sorteio ao vivo
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS galeria (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, key TEXT NOT NULL, apelido TEXT, nome TEXT NOT NULL, visual TEXT NOT NULL, curtidas INTEGER NOT NULL DEFAULT 0, oculto INTEGER NOT NULL DEFAULT 0)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS galeria_curtida (gid INTEGER NOT NULL, key TEXT NOT NULL, PRIMARY KEY (gid, key))"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS sorteio (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, premio TEXT NOT NULL, dias INTEGER NOT NULL DEFAULT 0, fim INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'aberto', girado_em INTEGER, vencedor TEXT, venc_key TEXT, por TEXT)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS sorteio_part (sid INTEGER NOT NULL, key TEXT NOT NULL, dev TEXT NOT NULL, apelido TEXT NOT NULL, t INTEGER NOT NULL, PRIMARY KEY (sid, key))"),
   ]);
   // migração: colunas novas de specs do aparelho (ADD COLUMN dá erro se já existe, então ignora)
   const colunasNovas = [
@@ -512,6 +517,7 @@ async function pingRoute(req, env, ip, country) {
     const sup = await env.DB.prepare("SELECT COUNT(*) n FROM msgs WHERE key = ? AND dev = ? AND de = 'staff' AND lida = 0").bind(rec.key, dev).first();
     resp.sup = sup ? sup.n : 0;
     resp.vip_ate = await vipAte(env, rec.key);
+    try { const so = await sorteioAgora(env, rec.key, now); if (so) resp.sorteio = so; } catch (e) {}
     const ev = await env.DB.prepare("SELECT MAX(id) m FROM eventos").first();
     resp.evmax = ev && ev.m ? ev.m : 0;
     const pf = await env.DB.prepare("SELECT codigo FROM perfis WHERE key = ? AND dev = ? AND ligado = 1").bind(rec.key, dev).first();
@@ -938,6 +944,10 @@ async function extrasRoute(req, env, ip) {
   if (op.startsWith("ct_")) return await contaRoute(env, a, b, op, key, dev, now);
   // ---- loja (planos + comprovante do pix) e revendedor
   if (op.startsWith("lj_") || op.startsWith("rv_")) return await lojaRoute(env, a, b, op, key, dev, now);
+  // ---- galeria de temas da comunidade
+  if (op.startsWith("gl_")) return await galeriaRoute(env, a, b, op, key, now);
+  // ---- sorteio ao vivo
+  if (op.startsWith("sr_")) return await sorteioRoute(env, a, b, op, key, dev, now);
 
   // ---- jeito do app salvo na key (tema, cores, arrumação, ajustes): volta sozinho em outro celular ou ao reinstalar
   if (op === "cfg_salvar" || op === "cfg_pegar") {
@@ -1098,6 +1108,8 @@ async function apiRoute(req, env, ip, op) {
 
   // loja: preços, pix, pedidos e revendedores
   if (op.startsWith("loja_") || op.startsWith("pedido") || op.startsWith("revenda_")) return await lojaPainel(env, me, owner, b, op, now);
+  // sorteio ao vivo (dono e staff)
+  if (op.startsWith("sorteio_")) return json(await sorteioAcao(env, me.key === "OWNER" ? "aucerola" : me.label, b, op.slice(8), now));
 
   // aviso do dono (faixa no início do app de todo mundo)
   if (op === "aviso") {
@@ -1903,6 +1915,145 @@ footer{margin-top:70px;color:var(--m);font-size:13px}
 <h2>Planos</h2><ul>${planos}</ul>${contato}
 <footer>NOCRY · o pagamento é por pix e o comprovante vai pelo próprio app, na Loja.</footer>
 </main></body></html>`;
+}
+
+// ---------------------------------------------------------------- galeria de temas da comunidade
+// Cada um posta o visual do Estúdio (só cores, formato, fonte e efeitos: nada de foto) e os outros curtem e usam.
+const VISUAL_CAMPOS = { a1: "n", a2: "n", base: "n", ang: "n", cartao: "s", fonte: "s", fonteTexto: "s", raio: "n", borda: "n", brilho: "n", vidro: "n",
+  preset: "s", escuro: "n", blur: "n", scanner: "b", particulas: "b", pulso: "b", maiusc: "b", escala: "n" };
+function visualLimpo(txt) {
+  let j; try { j = JSON.parse(String(txt || "")); } catch (e) { return null; }
+  if (!j || typeof j !== "object" || Array.isArray(j)) return null;
+  const out = {};
+  for (const k in VISUAL_CAMPOS) {
+    if (!(k in j)) continue;
+    const t = VISUAL_CAMPOS[k], v = j[k];
+    if (t === "n" && Number.isFinite(Number(v))) out[k] = Math.trunc(Number(v));
+    else if (t === "s" && typeof v === "string") out[k] = clean(v, 30);
+    else if (t === "b") out[k] = !!v;
+  }
+  return "a1" in out && "a2" in out ? out : null;
+}
+async function galeriaRoute(env, a, b, op, key, now) {
+  const staff = a.rec.role === "owner" || a.rec.role === "staff";
+  if (op === "gl_lista") {
+    const ordem = b.ordem === "novos" ? "g.id DESC" : "g.curtidas DESC, g.id DESC";
+    const l = (await env.DB.prepare(
+      "SELECT g.id, g.t, g.apelido, g.nome, g.visual, g.curtidas, g.key = ? AS minha, (SELECT 1 FROM galeria_curtida c WHERE c.gid = g.id AND c.key = ?) AS curti FROM galeria g WHERE g.oculto = 0 ORDER BY " + ordem + " LIMIT 60"
+    ).bind(key, key).all()).results;
+    return json({ ok: true, staff, lista: l.map((x) => ({ id: x.id, t: x.t, apelido: x.apelido || "alguém", nome: x.nome, visual: x.visual, curtidas: x.curtidas, minha: !!x.minha, curti: !!x.curti })) });
+  }
+  if (op === "gl_postar") {
+    const v = visualLimpo(b.visual);
+    const nome = clean(b.nome, 30);
+    if (!v || !nome) return json({ ok: false, reason: "visual" });
+    const hoje = await env.DB.prepare("SELECT COUNT(*) n FROM galeria WHERE key = ? AND t > ?").bind(key, now - DAY).first();
+    if (hoje && hoje.n >= 3) return json({ ok: false, reason: "limite" });
+    const ativos = await env.DB.prepare("SELECT COUNT(*) n FROM galeria WHERE key = ? AND oculto = 0").bind(key).first();
+    if (ativos && ativos.n >= 12) return json({ ok: false, reason: "cheio" });
+    await env.DB.prepare("INSERT INTO galeria (t, key, apelido, nome, visual) VALUES (?, ?, ?, ?, ?)").bind(now, key, clean(b.apelido, 24) || null, nome, JSON.stringify(v)).run();
+    return json({ ok: true });
+  }
+  const id = toInt(b.id, 0);
+  if (op === "gl_curtir") {
+    const r = await env.DB.prepare("INSERT OR IGNORE INTO galeria_curtida (gid, key) VALUES (?, ?)").bind(id, key).run();
+    if (r.meta && r.meta.changes) await env.DB.prepare("UPDATE galeria SET curtidas = curtidas + 1 WHERE id = ?").bind(id).run();
+    else {
+      await env.DB.prepare("DELETE FROM galeria_curtida WHERE gid = ? AND key = ?").bind(id, key).run();
+      await env.DB.prepare("UPDATE galeria SET curtidas = MAX(0, curtidas - 1) WHERE id = ?").bind(id).run();
+    }
+    return json({ ok: true });
+  }
+  if (op === "gl_apagar") {
+    const r = staff
+      ? await env.DB.prepare("UPDATE galeria SET oculto = 1 WHERE id = ?").bind(id).run()
+      : await env.DB.prepare("UPDATE galeria SET oculto = 1 WHERE id = ? AND key = ?").bind(id, key).run();
+    return json({ ok: !!(r.meta && r.meta.changes) });
+  }
+  return json({ ok: false, reason: "op" });
+}
+
+// ---------------------------------------------------------------- sorteio ao vivo
+// O dono (ou a staff) cria um sorteio com prêmio e hora; quem tem key entra pelo app; na hora a roleta gira
+// no app de todo mundo ao mesmo tempo e mostra quem ganhou. Se o prêmio for dias de key, entram sozinhos.
+async function sorteioAgora(env, key, now) {
+  const s = await env.DB.prepare(
+    "SELECT s.*, (SELECT COUNT(*) FROM sorteio_part p WHERE p.sid = s.id) AS n, (SELECT 1 FROM sorteio_part p WHERE p.sid = s.id AND p.key = ?) AS eu " +
+    "FROM sorteio s WHERE s.status = 'aberto' OR (s.status = 'girado' AND s.girado_em > ?) ORDER BY s.id DESC LIMIT 1"
+  ).bind(key, now - 20 * 60000).first();
+  if (!s) return null;
+  if (s.status === "aberto" && s.fim <= now) {      // passou da hora: gira sozinho
+    await girarSorteio(env, s.id, s.por || "auto", now);
+    return await sorteioAgora(env, key, now);
+  }
+  return { id: s.id, premio: s.premio, dias: s.dias, fim: s.fim, status: s.status, girado_em: s.girado_em || 0, vencedor: s.vencedor || "",
+    ganhei: !!(s.venc_key && s.venc_key === key), n: s.n, eu: !!s.eu };
+}
+async function girarSorteio(env, id, por, now) {
+  const parts = (await env.DB.prepare("SELECT key, dev, apelido FROM sorteio_part WHERE sid = ?").bind(id).all()).results;
+  if (!parts.length) {
+    await env.DB.prepare("UPDATE sorteio SET status = 'cancelado', girado_em = ? WHERE id = ? AND status = 'aberto'").bind(now, id).run();
+    return { ok: false, reason: "ninguem" };
+  }
+  const rnd = new Uint32Array(1); crypto.getRandomValues(rnd);
+  const v = parts[rnd[0] % parts.length];
+  const r = await env.DB.prepare("UPDATE sorteio SET status = 'girado', girado_em = ?, vencedor = ?, venc_key = ?, por = ? WHERE id = ? AND status = 'aberto'")
+    .bind(now, v.apelido, v.key, por, id).run();
+  if (!r.meta || !r.meta.changes) return { ok: false, reason: "ja_girou" };
+  const s = await env.DB.prepare("SELECT premio, dias FROM sorteio WHERE id = ?").bind(id).first();
+  if (s && s.dias > 0) {
+    const k = await env.DB.prepare("SELECT exp FROM keys WHERE key = ?").bind(v.key).first();
+    if (k && k.exp) await env.DB.prepare("UPDATE keys SET exp = ? WHERE key = ?").bind(Math.max(k.exp, now) + s.dias * DAY, v.key).run();
+  }
+  await env.DB.prepare("INSERT INTO msgs (t, key, dev, de, autor, texto) VALUES (?, ?, ?, 'staff', 'Sorteio NOCRY', ?)")
+    .bind(now, v.key, v.dev, "Você ganhou o sorteio: " + (s ? s.premio : "") + "!" + (s && s.dias > 0 ? " Os " + s.dias + " dias já estão na sua key." : " A staff vai falar com você aqui.")).run();
+  return { ok: true, vencedor: v.apelido };
+}
+/** ações do dono e da staff (painel e app): criar, girar, cancelar, ver */
+async function sorteioAcao(env, por, b, acao, now) {
+  if (acao === "criar") {
+    const aberto = await env.DB.prepare("SELECT id FROM sorteio WHERE status = 'aberto'").first();
+    if (aberto) return { ok: false, reason: "ja_tem" };
+    const premio = clean(b.premio, 80);
+    if (!premio) return { ok: false, reason: "premio" };
+    const min = clamp(toInt(b.minutos, 10), 1, 7 * 24 * 60);
+    await env.DB.prepare("INSERT INTO sorteio (t, premio, dias, fim, por) VALUES (?, ?, ?, ?, ?)").bind(now, premio, clamp(toInt(b.dias, 0), 0, 365), now + min * 60000, por).run();
+    return { ok: true };
+  }
+  const s = await env.DB.prepare("SELECT * FROM sorteio WHERE status = 'aberto' ORDER BY id DESC LIMIT 1").first();
+  if (acao === "girar") return s ? await girarSorteio(env, s.id, por, now) : { ok: false, reason: "nenhum" };
+  if (acao === "cancelar") {
+    if (!s) return { ok: false, reason: "nenhum" };
+    await env.DB.prepare("UPDATE sorteio SET status = 'cancelado', girado_em = ? WHERE id = ?").bind(now, s.id).run();
+    return { ok: true };
+  }
+  if (acao === "ver") {
+    const ult = (await env.DB.prepare("SELECT s.id, s.t, s.premio, s.dias, s.fim, s.status, s.girado_em, s.vencedor, (SELECT COUNT(*) FROM sorteio_part p WHERE p.sid = s.id) AS n FROM sorteio s ORDER BY s.id DESC LIMIT 10").all()).results;
+    return { ok: true, lista: ult };
+  }
+  return { ok: false, reason: "op" };
+}
+async function sorteioRoute(env, a, b, op, key, dev, now) {
+  const staff = a.rec.role === "owner" || a.rec.role === "staff";
+  if (op === "sr_ver") {
+    const so = await sorteioAgora(env, key, now);
+    let nomes = [];
+    if (so) nomes = (await env.DB.prepare("SELECT apelido FROM sorteio_part WHERE sid = ? ORDER BY t LIMIT 40").bind(so.id).all()).results.map((x) => x.apelido);
+    return json({ ok: true, staff, sorteio: so, nomes });
+  }
+  if (op === "sr_entrar") {
+    const s = await env.DB.prepare("SELECT id, fim FROM sorteio WHERE status = 'aberto' ORDER BY id DESC LIMIT 1").first();
+    if (!s || s.fim <= now) return json({ ok: false, reason: "fechado" });
+    const apelido = clean(b.apelido, 24) || ("jogador " + key.slice(-4));
+    await env.DB.prepare("INSERT OR IGNORE INTO sorteio_part (sid, key, dev, apelido, t) VALUES (?, ?, ?, ?, ?)").bind(s.id, key, dev, apelido, now).run();
+    return json({ ok: true });
+  }
+  if (!staff) return json({ ok: false, reason: "denied" }, 403);
+  const quem = a.rec.role === "owner" ? "aucerola" : (a.rec.label || "staff");
+  if (op === "sr_criar") return json(await sorteioAcao(env, quem, b, "criar", now));
+  if (op === "sr_girar") return json(await sorteioAcao(env, quem, b, "girar", now));
+  if (op === "sr_cancelar") return json(await sorteioAcao(env, quem, b, "cancelar", now));
+  return json({ ok: false, reason: "op" });
 }
 
 // ---------------------------------------------------------------- atendente automático do suporte
@@ -2751,7 +2902,7 @@ input[type=password]{font-family:var(--mono);text-transform:none}
     if (t === "hist" && (recarregaHist || !S.hist.items)) carregaHist(false);
     if (t === "log") carregaLog();
     if (t === "sup") carregaSup();
-    if (t === "mais") { carregaUso(); carregaEv(); }
+    if (t === "mais") { carregaUso(); carregaEv(); carregaSorteio(); }
     if (t === "loja") carregaLoja();
   }
   function topo() {
@@ -3022,6 +3173,47 @@ input[type=password]{font-family:var(--mono);text-transform:none}
 
   // ---- extras: uso e eventos
   function carregaUso() { return api("uso").then(function (j) { S.uso = j; if (S.tab === "mais") render(true); }).catch(falha); }
+  function carregaSorteio() { return api("sorteio_ver").then(function (j) { S.sorteios = j.lista || []; if (S.tab === "mais") render(true); }).catch(falha); }
+  function cardSorteio() {
+    var box = h("div");
+    box.appendChild(sec("SORTEIO AO VIVO"));
+    var l = S.sorteios || [], at = l.filter(function (x) { return x.status === "aberto"; })[0];
+    var c = h("div", { class: "card" });
+    if (at) {
+      var falta = Math.max(0, Math.round((at.fim - Date.now()) / 60000));
+      c.appendChild(h("div", { class: "lbl", text: "VALENDO AGORA" }));
+      c.appendChild(h("div", { class: "lead", style: "margin-top:4px", text: at.premio + (at.dias ? " · " + at.dias + " DIAS DE KEY" : "") + " · " + at.n + " PARTICIPANDO · GIRA SOZINHO EM " + falta + " MIN" }));
+      c.appendChild(h("div", { class: "row", style: "gap:8px;margin-top:10px" }, [
+        h("button", { class: "btn p", text: "GIRAR AGORA", onclick: function () {
+          confirma("GIRAR A ROLETA?", "ELA GIRA NO APP DE TODO MUNDO E MOSTRA QUEM GANHOU.", "GIRAR", false, function () {
+            api("sorteio_girar").then(function (j) { toast(j.ok ? "GANHOU: " + j.vencedor : j.reason === "ninguem" ? "NINGUÉM ENTROU · CANCELADO" : "NÃO DEU"); carregaSorteio(); }).catch(falha);
+          });
+        } }),
+        h("button", { class: "btn d", text: "CANCELAR", onclick: function () { api("sorteio_cancelar").then(function () { toast("CANCELADO"); carregaSorteio(); }).catch(falha); } })
+      ]));
+    } else {
+      var pr = h("input", { placeholder: "PRÊMIO (EX.: 30 DIAS DE KEY, R$ 20 NO PIX)", maxlength: "80" });
+      var mi = h("input", { type: "number", value: "15", placeholder: "MINUTOS" });
+      var di = h("input", { type: "number", value: "0", placeholder: "DIAS" });
+      c.appendChild(h("div", { class: "lbl", text: "CRIAR SORTEIO · A GALERA ENTRA PELO APP E A ROLETA GIRA AO VIVO NA HORA" }));
+      c.appendChild(h("div", { class: "field" }, [pr]));
+      c.appendChild(h("div", { class: "row", style: "gap:8px;margin-top:8px" }, [
+        h("div", { class: "grow field", style: "margin-top:0" }, [h("label", { text: "GIRA DAQUI A QUANTOS MINUTOS" }), mi]),
+        h("div", { class: "grow field", style: "margin-top:0" }, [h("label", { text: "DIAS DE KEY PRO VENCEDOR (0 = NENHUM)" }), di])
+      ]));
+      c.appendChild(h("button", { class: "btn p", style: "margin-top:10px", text: "CRIAR SORTEIO", onclick: function () {
+        api("sorteio_criar", { premio: pr.value, minutos: Number(mi.value), dias: Number(di.value) }).then(function (j) { toast(j.ok ? "SORTEIO CRIADO · JÁ APARECE NO APP" : "NÃO DEU: " + j.reason); carregaSorteio(); }).catch(falha);
+      } }));
+    }
+    box.appendChild(c);
+    l.filter(function (x) { return x.status !== "aberto"; }).slice(0, 5).forEach(function (x) {
+      box.appendChild(h("div", { class: "card row", style: "justify-content:space-between;gap:10px" }, [
+        h("span", { text: dataHora(x.t) + " · " + x.premio + " · " + x.n + " PARTICIPARAM" }),
+        chip(x.status === "girado" ? "ok" : "bad", null, x.status === "girado" ? "GANHOU: " + x.vencedor : "CANCELADO")
+      ]));
+    });
+    return box;
+  }
   function carregaEv() { return api("ev_lista").then(function (j) { S.evs = j.eventos || []; if (S.tab === "mais") render(true); }).catch(falha); }
   function dataHora(t) { var d = new Date(t); return pad(d.getDate()) + "/" + pad(d.getMonth() + 1) + " " + hora(t); }
   // ---- loja: pedidos com comprovante, preços e pix, revendedores
@@ -3147,7 +3339,8 @@ input[type=password]{font-family:var(--mono);text-transform:none}
   function extras() {
     var box = h("div"), owner = S.me.role === "owner";
     box.appendChild(h("div", { class: "h1", text: "EXTRAS" }));
-    box.appendChild(h("div", { class: "lead", text: "QUANTA GENTE USA CADA COISA E OS EVENTOS" }));
+    box.appendChild(h("div", { class: "lead", text: "QUANTA GENTE USA CADA COISA, OS EVENTOS E O SORTEIO" }));
+    box.appendChild(cardSorteio());
     box.appendChild(sec("USO · ÚLTIMOS 7 DIAS"));
     if (!S.uso) box.appendChild(carregando());
     else {
@@ -3614,7 +3807,7 @@ input[type=password]{font-family:var(--mono);text-transform:none}
     if (S.tab === "hist") carregaHist(false);
     if (S.tab === "log") carregaLog();
     if (S.tab === "sup") carregaSup();
-    if (S.tab === "mais") { carregaUso(); carregaEv(); }
+    if (S.tab === "mais") { carregaUso(); carregaEv(); carregaSorteio(); }
     if (S.tab === "loja") carregaLoja();
     if (S.tab !== "sup") carregaSup();
   }

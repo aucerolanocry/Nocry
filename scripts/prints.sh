@@ -202,6 +202,10 @@ video nov_guia "" guia
 video nov_jeito "" estudio
 TEMA=f_natal; video nov_natal "" home; TEMA=""
 video nov_retro "" retro
+video nov_conta "" conta
+video nov_loja "" loja
+video nov_galeria "" galeria
+video nov_sorteio "" sorteio
 # o Estúdio por último (o emulador do CI já caiu nele)
 TEMA=x_holo; shot 60_hud_estudio estudio
 TEMA=""

@@ -71,6 +71,7 @@ object Comunidade {
     fun doPing(c: Context, j: JSONObject) {
         val app = c.applicationContext
         if (j.has("vip_ate")) Vip.guarda(j.optLong("vip_ate"))
+        try { Sorteio.doPing(c, j) } catch (_: Throwable) {}
         val mEm = j.optLong("manut_em", 0L)
         if (mEm != manutEm) { manutEm = mEm; versao++ }
         val antes = "${aviso?.first}|$supNovas|$evMax"
@@ -1191,6 +1192,18 @@ class RankScreen(a: MainActivity) : Screen(a) {
         val lista = (l ?: emptyList()).let { x ->
             if (License.isOwner() && x.none { it.dono }) listOf(Rank.Linha(Prefs.apelido.ifEmpty { "dono" }, 0, 0, 0.0, 0, 0, true, 0, true, Rank.frase, estilo = Rank.estilo)) + x else x
         }
+        // botão de postar a minha posição (imagem no tema da pessoa)
+        run {
+            var p = if (lista.any { it.dono }) 1 else 0
+            var minha: Pair<Int, Rank.Linha>? = null
+            for (r in lista) { if (r.dono) continue; p++; if (r.eu) minha = p to r }
+            minha?.let { (mp, mr) ->
+                val periodo = if (mes) java.text.SimpleDateFormat("MMMM", java.util.Locale("pt", "BR")).format(java.util.Date()) else "todos os tempos"
+                add(Ui.button(c, "compartilhar minha posição (${mp}º)", Ui.Kind.GHOST, R.drawable.ic_up) {
+                    Compartilhar.mandar(act, "rank_nocry") { Compartilhar.rank(act, mp, mr, periodo) }
+                }, 10)
+            }
+        }
         var pos = if (lista.any { it.dono }) 1 else 0
         for (r in lista) {
             if (r.dono) { add(cartaoDono(r), 14); continue }
@@ -1234,6 +1247,9 @@ class PartidasScreen(a: MainActivity) : Screen(a) {
             if (t > 0) k.addView(linhaValor(c, "Calor máximo", "${t.toInt()}°C" + if (t >= 43) " · alto" else "", if (t >= 43) Ui.BAD else Ui.TEXT), Ui.lp(top = 6, c = c))
             k.addView(linhaValor(c, "Memória", if (o.optBoolean("memBaixa")) "apertada" else "ok" + o.optLong("memMb", -1).let { m -> if (m > 0) " (mín. $m MB livres)" else "" },
                 if (o.optBoolean("memBaixa")) Ui.WARN else Ui.TEXT), Ui.lp(top = 6, c = c))
+            val comp = Ui.text(c, "compartilhar", 11f, Theme.luz1(), true)
+            Ui.clique(comp) { Compartilhar.mandar(act, "partida_nocry") { Compartilhar.partida(act, o) } }
+            k.addView(comp, Ui.lp(top = 10, c = c))
             add(k, 8)
         }
     }
