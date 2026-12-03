@@ -658,10 +658,8 @@ class SniperScreen(a: MainActivity) : Screen(a) {
             Ui.toast(act, if (sa.goAuto) "desligando..." else "procurando o botão de go...")
             Sniper.goAutomatico(!sa.goAuto) { msg -> Bg.ui { Ui.toast(act, msg) } }
         }, pesoUm(6))
-        at.addView(atalho("id/senha", R.drawable.ic_key, false) {
-            val v = idESenhaDaSala(sa)
-            if (v != null) copiar(v, "id e senha copiados") else Ui.toast(act, "não achei id/senha no chat dessa sala")
-        }, pesoUm(6))
+        val idSenha = idESenhaDaSala(sa)
+        at.addView(atalho("id/senha", R.drawable.ic_key, idSenha.id != null) { mostrarIdSenha(idESenhaDaSala(sa)) }, pesoUm(6))
         at.addView(atalho("discord", R.drawable.ic_globe, false) { abrirNoDiscord(sa) }, pesoUm(6))
         // pediram tela: o link do Google Meet que mandaram na sala (acende quando tem)
         val meet = sa.chat.toList().asReversed().firstNotNullOfOrNull { m -> Meet.achar(m.texto + "\n" + m.card) }
@@ -732,23 +730,54 @@ class SniperScreen(a: MainActivity) : Screen(a) {
         }
     }
 
-    /** acha o id e a senha mais recentes no chat da sala (pra copiar os dois juntos) */
-    private fun idESenhaDaSala(s: SSala): String? {
-        var id: String? = null
-        var senha: String? = null
-        for (m in chatLinhas(s).asReversed()) {
-            for ((rot, v) in copiaveis(m.texto)) {
-                if (senha == null && rot == "senha") senha = v
-                if (id == null && (rot == "ID" || rot == "sala" || rot == "código")) id = v
+    /** acha o id e a senha mais recentes no chat da sala (o bot da org e o ADM valem mais; você e jogador nunca) */
+    private fun idESenhaDaSala(s: SSala): IdSenha.Achado {
+        val msgs = chatLinhas(s).map { m ->
+            val papel = s.pessoas[m.autorId]?.papel
+            val peso = when {
+                m.tipo == "voce" || papel == "jogador" -> -1
+                papel == "adm" -> 3
+                m.tipo == "bot" -> 2
+                else -> 1
             }
-            if (id != null && senha != null) break
+            IdSenha.Msg(m.autorId.ifEmpty { m.nome }, listOf(m.texto, m.card).filter { it.isNotBlank() }.joinToString("\n"), peso)
         }
-        return when {
-            id != null && senha != null -> "ID: $id\nSenha: $senha"
-            id != null -> "ID: $id"
-            senha != null -> "Senha: $senha"
-            else -> null
+        return IdSenha.achar(msgs)
+    }
+
+    /** copia o número do ID na hora (pronto pra colar no Free Fire) e mostra a janela com o ID e a senha, cada um com o seu botão */
+    private fun mostrarIdSenha(r: IdSenha.Achado) {
+        val c = act
+        if (r.id == null && r.senha == null) {
+            Ui.toast(c, "a org ainda não mandou o id e a senha nessa sala")
+            return
         }
+        r.id?.let { copiar(it, "ID copiado") }
+        val corpo = Ui.vbox(c)
+        fun linha(rot: String, valor: String?) {
+            val l = Ui.hbox(c)
+            l.gravity = Gravity.CENTER_VERTICAL
+            val col = Ui.vbox(c)
+            col.addView(Ui.text(c, rot, 10.5f, Ui.MUTED, true, mono = true))
+            col.addView(Ui.text(c, valor ?: "ainda não mandaram", if (valor != null) 24f else 13f, if (valor != null) Ui.TEXT else Ui.MUTED, true).also {
+                if (valor != null) it.setTextIsSelectable(true)
+            }, Ui.lp(top = 2, c = c))
+            l.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (valor != null) l.addView(Ui.button(c, "copiar", Ui.Kind.PRIMARY, R.drawable.ic_copy) { copiar(valor, "$rot copiado") })
+            corpo.addView(l, Ui.lp(top = if (corpo.childCount == 0) 0 else 14, c = c))
+        }
+        linha("ID", r.id)
+        linha("Senha", r.senha)
+        corpo.addView(Ui.text(c, if (r.id != null) "O ID já foi copiado: é só colar no Free Fire." else "Copie a senha quando for entrar.", 10.5f, Ui.MUTED),
+            Ui.lp(top = 14, c = c))
+        val ff = listOf(Const.FF_NORMAL, Const.FF_MAX).firstOrNull { c.packageManager.getLaunchIntentForPackage(it) != null }
+        val botoes = ArrayList<Triple<String, Boolean, () -> Unit>>()
+        if (ff != null) botoes += Triple("abrir o FF", true) {
+            try { c.startActivity(c.packageManager.getLaunchIntentForPackage(ff)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            catch (_: Exception) { Ui.toast(c, "não consegui abrir o Free Fire") }
+        }
+        botoes += Triple("fechar", false) {}
+        Ui.janela(c, "ID E SENHA DA SALA", corpo, botoes, icone = R.drawable.ic_key)
     }
 
     /** abre o Discord direto no canal exato dessa sala (na org certa) */
@@ -1271,8 +1300,8 @@ class SniperScreen(a: MainActivity) : Screen(a) {
         try {
             val cm = act.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             cm.setPrimaryClip(android.content.ClipData.newPlainText("nocry", valor))
-            // Android 13+ já mostra o próprio aviso de copiado
-            if (android.os.Build.VERSION.SDK_INT < 33) Ui.toast(act, aviso)
+            // sempre avisa: no Xiaomi/Poco (HyperOS) o Android não mostra o aviso de copiado e parecia que não tinha copiado
+            Ui.toast(act, aviso)
         } catch (_: Throwable) {
             Ui.toast(act, "não consegui copiar")
         }
@@ -1296,6 +1325,10 @@ class SniperScreen(a: MainActivity) : Screen(a) {
             out[v] = rot
         }
         val pix = Regex("(?i)\\bpix\\b|chave").containsMatchIn(t)
+        IdSenha.rotulados(t).let { r ->
+            r.id?.let { out[it] = "ID" }
+            r.senha?.let { if (it !in out) out[it] = "senha" }
+        }
         RX_URL.findAll(t).forEach { add("link", it.value) }
         RX_UUID.findAll(t).forEach { add("chave pix", it.value) }
         RX_EMAIL.findAll(t).forEach { m -> if (out.keys.none { k -> k.startsWith("http") && m.value in k }) add(if (pix) "chave pix" else "e-mail", m.value) }

@@ -39,7 +39,9 @@ object Const {
         "Instalar recursos não diz mais \"Tudo instalado\" enquanto ainda está instalando.",
     )
     /** novidades do bot de fila: só aparecem pra quem tem o bot (a key de dono). Vazio = nada novo no bot nesta versão */
-    val NOVIDADES_BOT = emptyList<String>()
+    val NOVIDADES_BOT = listOf(
+        "Botão id/senha: agora acha o ID e a senha mesmo quando a org manda o número solto ou a senha curta. Copia o ID na hora e mostra a senha com o botão de copiar.",
+    )
 }
 
 /** Trabalho em segundo plano / volta pra tela. */
