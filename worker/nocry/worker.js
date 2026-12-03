@@ -1879,7 +1879,8 @@ async function lojaPainel(env, me, owner, b, op, now) {
 function siteHtml(cfg) {
   const e = (x) => String(x == null ? "" : x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const brl = (v) => "R$ " + Number(v || 0).toFixed(2).replace(".", ",");
-  const planos = (cfg.planos || []).map((p) =>
+  // enquanto o dono não pôs a chave pix no painel, o site não mostra preço nenhum (os do padrão são só exemplo)
+  const planos = !cfg.pix ? '<li class="plano"><h3>Em breve</h3><p>Os planos aparecem aqui assim que a loja abrir.</p></li>' : (cfg.planos || []).map((p) =>
     '<li class="plano' + (p.vip ? " vip" : "") + '"><h3>' + e(p.nome) + '</h3><p class="preco">' + brl(p.preco) + '</p><p>' +
     (p.vip ? "Tudo do app, temas exclusivos, selo VIP no rank e o dobro de pedidos pra IA." : "Tudo do app liberado por " + e(p.dias) + " dias.") + "</p></li>").join("");
   const contato = cfg.contato ? '<p class="contato">Pra comprar ou tirar dúvida: <strong>' + e(cfg.contato) + "</strong></p>" : "";

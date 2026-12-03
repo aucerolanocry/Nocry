@@ -24,13 +24,15 @@ object Vip {
     fun ate(): Long = Prefs.lerNum("vip_ate")
     fun ativo(): Boolean = BuildConfig.PREVIEW || License.isOwner() || ate() > System.currentTimeMillis()
     fun guarda(t: Long) {
+        if (Prefs.lerNum("vip_sinc") != 1L) Prefs.gravaNum("vip_sinc", 1)
         if (t == ate()) return
         Prefs.gravaNum("vip_ate", t)
         Comunidade.versao++
     }
     /** o VIP acabou e a pessoa estava com tema VIP: volta pro tema padrão */
     fun confere(act: MainActivity) {
-        if (!ativo() && Prefs.tema.startsWith("v_")) {
+        // só depois que o servidor disse até quando vai o VIP (senão quem é VIP perderia o tema ao abrir sem internet)
+        if (Prefs.lerNum("vip_sinc") == 1L && !ativo() && Prefs.tema.startsWith("v_")) {
             Temas.aplica(Temas.lista[0]); act.reaplica()
             Ui.toast(act, "Seu VIP acabou: o tema voltou pro padrão")
         }
