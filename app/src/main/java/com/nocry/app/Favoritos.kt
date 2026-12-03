@@ -31,6 +31,7 @@ object Favoritos {
         F("estudio", R.drawable.ic_brush, "Estúdio", "estudio"),
         F("conexao", R.drawable.ic_check, "Conexão", "conexao"),
         F("conta", R.drawable.ic_trofeu, "Moedas", "conta"),
+        F("loja", R.drawable.ic_crown, "Loja", "loja"),
     )
 
     fun ids(): List<String> = (Prefs.extraTxt(CHAVE) ?: "").split(',').map { it.trim() }.filter { id -> todos.any { it.id == id } }.distinct().take(MAX)

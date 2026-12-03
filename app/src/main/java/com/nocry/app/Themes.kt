@@ -139,13 +139,17 @@ object Temas {
         // temas de época: só aparecem no Estúdio no período deles (quem já está usando continua com ele)
         Tema("f_natal", "Natal", "Neve, vermelho e verde · só em dezembro", 0xFFFF3B4A.toInt(), 0xFF2ECC71.toInt(), 0xFF070A08.toInt(), "vidro", "gloock", 20, 1, 60, 60, "neve", efeito = "gelo", blur = 0),
         Tema("f_anonovo", "Ano Novo", "Dourado e brilhos · até 10 de janeiro", 0xFFFFD36B.toInt(), 0xFFFFF1C2.toInt(), 0xFF0A0804.toInt(), "contorno", "orbitron", 14, 1, 75, 62, "ouro", efeito = "diamante", blur = 0),
+        // temas VIP: só quem tem o Plano VIP (Loja NOCRY) consegue usar
+        Tema("v_realeza", "Realeza", "VIP · ouro e roxo imperial", 0xFFFFC94A.toInt(), 0xFF8E44FF.toInt(), 0xFF07040C.toInt(), "hud", "orbitron", 2, 2, 80, 78, "ouro", efeito = "diamante", blur = 0),
+        Tema("v_aurora", "Aurora", "VIP · luz do norte", 0xFF5CFFC8.toInt(), 0xFF7A5CFF.toInt(), 0xFF030A0C.toInt(), "vidro", "outfit", 22, 1, 65, 55, "noite", efeito = "neon", blur = 0),
+        Tema("v_carmesim", "Carmesim", "VIP · vermelho escuro e névoa", 0xFFFF2337.toInt(), 0xFF2A0006.toInt(), 0xFF060203.toInt(), "contorno", "bigs", 6, 1, 60, 80, "sangue", efeito = "morte", blur = 0),
         Tema("t_neon", "Neon City", "Sol listrado e chão neon andando", 0xFFFF3CAC.toInt(), 0xFF22E4FF.toInt(), 0xFF07040F.toInt(), "contorno", "orbitron", 12, 1, 85, 70, "grade", efeito = "neon", scanner = true, blur = 0),
     )
 
     fun get(id: String): Tema = lista.firstOrNull { it.id == id } ?: lista[0]
 
     /** temas novos: ficam no fim da lista com o selo NOVO */
-    fun novo(id: String) = id.startsWith("t_") || id.startsWith("x_") || id.startsWith("f_")
+    fun novo(id: String) = id.startsWith("t_") || id.startsWith("x_") || id.startsWith("f_") || id.startsWith("v_")
 
     /** tema de época está no período dele? (Natal: dezembro inteiro; Ano Novo: 26/12 até 10/01) */
     fun daEpoca(id: String, agora: java.util.Calendar = java.util.Calendar.getInstance()): Boolean {

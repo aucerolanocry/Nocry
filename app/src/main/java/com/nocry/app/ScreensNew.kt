@@ -465,9 +465,10 @@ class EstudioScreen(a: MainActivity) : Screen(a) {
             val rank = setOf("bronze", "diamante", "mestre", "graomestre")
             listOf(
                 "de época" to Temas.lista.filter { it.id.startsWith("f_") && Temas.daEpoca(it.id) },
+                (if (Vip.ativo()) "VIP" else "VIP · só com o Plano VIP") to Temas.lista.filter { it.id.startsWith("v_") },
                 "futuristas" to Temas.lista.filter { it.id.startsWith("x_") },
                 "com efeito animado" to Temas.lista.filter { it.id.startsWith("t_") },
-                "clássicos" to Temas.lista.filter { !it.id.startsWith("x_") && !it.id.startsWith("t_") && !it.id.startsWith("f_") && it.id !in rank },
+                "clássicos" to Temas.lista.filter { !it.id.startsWith("x_") && !it.id.startsWith("t_") && !it.id.startsWith("f_") && !it.id.startsWith("v_") && it.id !in rank },
                 "do rank" to Temas.lista.filter { it.id in rank }
             ).filter { it.second.isNotEmpty() }.forEachIndexed { gi, (nome, l) ->
                 add(Ui.secao(c, nome), if (gi == 0) 14 else 24)
@@ -597,7 +598,13 @@ class EstudioScreen(a: MainActivity) : Screen(a) {
         val tag = Ui.text(c, t.tag, 10.5f, Ui.MUTED).also { it.maxLines = 1; it.ellipsize = android.text.TextUtils.TruncateAt.END }
         tag.setPadding(Ui.dp(c, 4), 0, Ui.dp(c, 4), 0)
         box.addView(tag, Ui.lp(top = 2, c = c))
-        Ui.clique(box) { Temas.aplica(t); act.reaplica() }
+        Ui.clique(box) {
+            if (t.id.startsWith("v_") && !Vip.ativo()) {
+                Ui.dialogConfirma(act, "TEMA VIP", "${t.nome} é um tema do Plano VIP. Quer ver a Loja NOCRY?", "VER A LOJA") { act.abre(LojaScreen(act)) }
+                return@clique
+            }
+            Temas.aplica(t); act.reaplica()
+        }
         return box
     }
 

@@ -533,6 +533,8 @@ class MainActivity : Activity() {
             "rank" -> RankScreen(this)
             "retro" -> RetroScreen(this)
             "conta" -> ContaScreen(this)
+            "loja" -> LojaScreen(this)
+            "revenda" -> RevendaScreen(this)
             "guia" -> GuiaScreen(this)
             "historico" -> HistoricoScreen(this)
             "estilos" -> EstilosScreen(this) {}
@@ -568,6 +570,8 @@ class MainActivity : Activity() {
             "partidas" -> PartidasScreen(this)
             "retro" -> RetroScreen(this)
             "conta" -> ContaScreen(this)
+            "loja" -> LojaScreen(this)
+            "revenda" -> RevendaScreen(this)
             else -> return
         }
         if (pilha.lastOrNull()?.javaClass == t.javaClass) return
@@ -590,6 +594,8 @@ class MainActivity : Activity() {
             "partidas" -> PartidasScreen(this)
             "retro" -> RetroScreen(this)
             "conta" -> ContaScreen(this)
+            "loja" -> LojaScreen(this)
+            "revenda" -> RevendaScreen(this)
             "guia" -> GuiaScreen(this)
             "historico" -> HistoricoScreen(this)
             "bot" -> SniperScreen(this)
@@ -611,6 +617,7 @@ class MainActivity : Activity() {
         // 1ª vez com a key e o ADB nunca conectou: abre o passo a passo
         try { Guia.talvezAbrir(this) } catch (_: Throwable) {}
         try { Conta.aoAbrir(this) } catch (_: Throwable) {}
+        try { Vip.confere(this) } catch (_: Throwable) {}
     }
 
     // ------------------------------------------------------------------ telas

@@ -269,6 +269,15 @@ async function init(env) {
       "CREATE TABLE IF NOT EXISTS rank (key TEXT NOT NULL, dev TEXT NOT NULL, per TEXT NOT NULL, apelido TEXT NOT NULL, vit INTEGER NOT NULL DEFAULT 0, der INTEGER NOT NULL DEFAULT 0, valor REAL NOT NULL DEFAULT 0, byp INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL, PRIMARY KEY (key, dev, per))"
     ),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS rank_per ON rank (per, vit)"),
+    // loja: pedidos com comprovante do pix, plano VIP e revendedores
+    env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS pedidos (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, key TEXT NOT NULL, dev TEXT NOT NULL, plano TEXT NOT NULL, nome TEXT, dias INTEGER NOT NULL, preco REAL NOT NULL, vip INTEGER NOT NULL DEFAULT 0, img TEXT, status TEXT NOT NULL DEFAULT 'novo', por TEXT, t2 INTEGER, motivo TEXT)"
+    ),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS pedidos_st ON pedidos (status, id)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS vip (key TEXT PRIMARY KEY, ate INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS revenda (key TEXT PRIMARY KEY, nome TEXT NOT NULL, creditos INTEGER NOT NULL DEFAULT 0, vendidas INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS revenda_keys (k TEXT PRIMARY KEY, rev TEXT NOT NULL, dias INTEGER NOT NULL, label TEXT, t INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS revenda_keys_rev ON revenda_keys (rev, t)"),
   ]);
   // migração: colunas novas de specs do aparelho (ADD COLUMN dá erro se já existe, então ignora)
   const colunasNovas = [
@@ -502,6 +511,7 @@ async function pingRoute(req, env, ip, country) {
     resp.aviso = await avisoAtual(env);
     const sup = await env.DB.prepare("SELECT COUNT(*) n FROM msgs WHERE key = ? AND dev = ? AND de = 'staff' AND lida = 0").bind(rec.key, dev).first();
     resp.sup = sup ? sup.n : 0;
+    resp.vip_ate = await vipAte(env, rec.key);
     const ev = await env.DB.prepare("SELECT MAX(id) m FROM eventos").first();
     resp.evmax = ev && ev.m ? ev.m : 0;
     const pf = await env.DB.prepare("SELECT codigo FROM perfis WHERE key = ? AND dev = ? AND ligado = 1").bind(rec.key, dev).first();
@@ -582,7 +592,7 @@ async function extrasRoute(req, env, ip) {
     }
     // dono: o limite do dia é conferido enquanto a IA já está pensando (não espera mais uma ida ao banco antes de começar)
     const usoIaP = env.DB.prepare("SELECT n FROM ia_uso WHERE key = ? AND dia = ?").bind(key, dia).first().catch(() => null);
-    const limite = a.rec.role === "owner" ? 400 : Number(env.IA_LIMITE_DIA || 40);
+    const limite = a.rec.role === "owner" ? 400 : Number(env.IA_LIMITE_DIA || 40) * ((await vipAte(env, a.rec.key)) > now ? 2 : 1);
     if (!a.owner) {
       const uso0 = await usoIaP;
       if (uso0 && uso0.n >= limite) return json({ ok: false, reason: "ia_limite" });
@@ -884,8 +894,8 @@ async function extrasRoute(req, env, ip) {
     await garanteConta(env);
     const rows = (await env.DB.prepare(
       "SELECT r.key, r.dev, r.apelido, r.vit, r.der, r.valor, r.byp, r.seq, r.uso, r.frase, r.jog, r.salas, r.vals, r.estilo, (r.key = 'OWNER' OR k.role = 'owner') AS dono, " +
-      "c.pid, c.xp, c.moldura AS mold, c.foto_t AS fv, k.created_at AS criada " +
-      "FROM rank r LEFT JOIN keys k ON k.key = r.key LEFT JOIN conta c ON c.key = r.key WHERE r.per = ? AND (r.vit > 0 OR r.der > 0 OR r.byp > 0 OR r.uso > 0 OR r.key = 'OWNER' OR k.role = 'owner') " +
+      "c.pid, c.xp, c.moldura AS mold, c.foto_t AS fv, k.created_at AS criada, v.ate AS vip " +
+      "FROM rank r LEFT JOIN keys k ON k.key = r.key LEFT JOIN conta c ON c.key = r.key LEFT JOIN vip v ON v.key = r.key WHERE r.per = ? AND (r.vit > 0 OR r.der > 0 OR r.byp > 0 OR r.uso > 0 OR r.key = 'OWNER' OR k.role = 'owner') " +
       "ORDER BY dono DESC, " + ordem + " LIMIT 60"
     ).bind(per).all()).results;
     let jaDono = false;
@@ -893,7 +903,7 @@ async function extrasRoute(req, env, ip) {
     for (const r of rows) {
       if (r.dono) { if (jaDono) continue; jaDono = true; }
       lista.push({ apelido: r.apelido, vit: r.vit, der: r.der, valor: r.valor, byp: r.byp, seq: r.seq, uso: r.uso || 0, dono: !!r.dono, frase: r.dono ? (r.frase || "") : "", jog: r.jog || 0, salas: r.salas || 0, vals: r.vals || "{}", estilo: r.dono ? (r.estilo || "ouro") : "", eu: r.key === key && r.dev === dev,
-        pid: r.pid || "", nivel: nivelDe(r.xp || 0), vet: mesesDesde(r.criada, now), mold: r.mold || "", fv: r.fv || 0 });
+        pid: r.pid || "", nivel: nivelDe(r.xp || 0), vet: mesesDesde(r.criada, now), mold: r.mold || "", fv: r.fv || 0, vip: (r.vip || 0) > now });
       if (lista.length >= 50) break;
     }
     return json({ ok: true, lista });
@@ -926,6 +936,8 @@ async function extrasRoute(req, env, ip) {
 
   // ---- conta: moedas, nível, missões, dias seguidos, veterano, molduras e foto do rank
   if (op.startsWith("ct_")) return await contaRoute(env, a, b, op, key, dev, now);
+  // ---- loja (planos + comprovante do pix) e revendedor
+  if (op.startsWith("lj_") || op.startsWith("rv_")) return await lojaRoute(env, a, b, op, key, dev, now);
 
   // ---- jeito do app salvo na key (tema, cores, arrumação, ajustes): volta sozinho em outro celular ou ao reinstalar
   if (op === "cfg_salvar" || op === "cfg_pegar") {
@@ -1083,6 +1095,9 @@ async function apiRoute(req, env, ip, op) {
   const FILTRO = "(?2 = 1 OR k.role = 'user')";
 
   if (op === "me") return json({ ok: true, role: me.role, label: me.label, manutencao: await emManutencao(env), manut_em: await manutMarcada(env), aviso: await avisoAtual(env) });
+
+  // loja: preços, pix, pedidos e revendedores
+  if (op.startsWith("loja_") || op.startsWith("pedido") || op.startsWith("revenda_")) return await lojaPainel(env, me, owner, b, op, now);
 
   // aviso do dono (faixa no início do app de todo mundo)
   if (op === "aviso") {
@@ -1687,6 +1702,209 @@ async function contaRoute(env, a, b, op, key, dev, now) {
   return json({ ok: false, reason: "op" });
 }
 
+// ---------------------------------------------------------------- loja NOCRY, plano VIP e revendedor
+// O dono põe os preços e a chave pix no painel. A pessoa paga pelo pix e manda o comprovante pelo app;
+// a staff confere e aprova no painel: aí a key ganha os dias (e o VIP) sozinha e a pessoa recebe aviso no suporte.
+const LOJA_PADRAO = {
+  pix: "", pix_nome: "", contato: "",
+  planos: [
+    { id: "dias7", nome: "7 dias", dias: 7, preco: 10, vip: false },
+    { id: "dias30", nome: "30 dias", dias: 30, preco: 25, vip: false },
+    { id: "vip30", nome: "VIP 30 dias", dias: 30, preco: 40, vip: true }
+  ],
+  revenda: { "7": 1, "30": 3, "90": 8 }
+};
+async function lojaCfg(env) {
+  try {
+    const r = await env.DB.prepare("SELECT v FROM meta WHERE k = 'loja'").first();
+    if (r) { const c = JSON.parse(r.v); return Object.assign({}, LOJA_PADRAO, c); }
+  } catch (e) {}
+  return JSON.parse(JSON.stringify(LOJA_PADRAO));
+}
+async function vipAte(env, key) {
+  try { const r = await env.DB.prepare("SELECT ate FROM vip WHERE key = ?").bind(key).first(); return r ? r.ate : 0; } catch (e) { return 0; }
+}
+function planoLimpo(p, i) {
+  const dias = clamp(toInt(p && p.dias, 0), 1, 3650);
+  const preco = Math.max(0, Math.round(Number(p && p.preco) * 100) / 100 || 0);
+  const nome = clean(p && p.nome, 40) || (dias + " dias");
+  return { id: clean(p && p.id, 20).replace(/[^a-z0-9_]/gi, "") || ("p" + i), nome, dias, preco, vip: !!(p && p.vip) };
+}
+
+async function lojaRoute(env, a, b, op, key, dev, now) {
+  const cfg = await lojaCfg(env);
+  if (op === "lj_ver") {
+    const meus = (await env.DB.prepare("SELECT id, t, nome, dias, preco, vip, status, motivo FROM pedidos WHERE key = ? ORDER BY id DESC LIMIT 10").bind(key).all()).results;
+    const rv = await env.DB.prepare("SELECT 1 FROM revenda WHERE key = ?").bind(key).first();
+    return json({
+      ok: true, aberta: !!cfg.pix, pix: cfg.pix, pix_nome: cfg.pix_nome, contato: cfg.contato, planos: cfg.planos,
+      meus, vip_ate: await vipAte(env, key), exp: a.rec.exp || 0, revenda: !!rv
+    });
+  }
+  if (op === "lj_pedir") {
+    if (!cfg.pix) return json({ ok: false, reason: "fechada" });
+    const p = (cfg.planos || []).find((x) => x.id === String(b.plano || ""));
+    if (!p) return json({ ok: false, reason: "plano" });
+    const img = String(b.img || "");
+    if (img.length < 500 || img.length > 400000 || !/^[A-Za-z0-9+/=]+$/.test(img)) return json({ ok: false, reason: "foto" });
+    const abertos = await env.DB.prepare("SELECT COUNT(*) n FROM pedidos WHERE key = ? AND status = 'novo'").bind(key).first();
+    if (abertos && abertos.n >= 2) return json({ ok: false, reason: "muitos" });
+    await env.DB.prepare("INSERT INTO pedidos (t, key, dev, plano, nome, dias, preco, vip, img) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(now, key, dev, p.id, p.nome, p.dias, p.preco, p.vip ? 1 : 0, img).run();
+    return json({ ok: true });
+  }
+
+  // ---- revendedor: cria keys gastando os créditos que o dono deu
+  const rv = await env.DB.prepare("SELECT * FROM revenda WHERE key = ?").bind(key).first();
+  if (!rv) return json({ ok: false, reason: "denied" }, 403);
+  const custos = cfg.revenda || LOJA_PADRAO.revenda;
+  if (op === "rv_ver") {
+    const keys = (await env.DB.prepare(
+      "SELECT r.k, r.dias, r.label, r.t, k.exp, k.revoked, (SELECT COUNT(*) FROM devices d WHERE d.key = r.k) AS usada FROM revenda_keys r LEFT JOIN keys k ON k.key = r.k WHERE r.rev = ? ORDER BY r.t DESC LIMIT 60"
+    ).bind(key).all()).results;
+    return json({ ok: true, nome: rv.nome, creditos: rv.creditos, vendidas: rv.vendidas, custos, keys });
+  }
+  if (op === "rv_criar") {
+    const dias = String(toInt(b.dias, 0));
+    const custo = toInt(custos[dias], 0);
+    if (!custo) return json({ ok: false, reason: "dias" });
+    const label = clean(b.label, 40);
+    const r = await env.DB.prepare("UPDATE revenda SET creditos = creditos - ?, vendidas = vendidas + 1 WHERE key = ? AND creditos >= ?").bind(custo, key, custo).run();
+    if (!r.meta || !r.meta.changes) return json({ ok: false, reason: "sem_creditos" });
+    let feita = "";
+    for (let i = 0; i < 3 && !feita; i++) {
+      const k = randomKey();
+      const ins = await env.DB.prepare("INSERT OR IGNORE INTO keys (key, role, label, created_at, created_by, exp, max_dev, revoked) VALUES (?, 'user', ?, ?, ?, ?, 1, 0)")
+        .bind(k, label || ("revenda " + rv.nome), now, "revenda " + rv.nome, now + Number(dias) * DAY).run();
+      if (ins.meta && ins.meta.changes) feita = k;
+    }
+    if (!feita) {
+      await env.DB.prepare("UPDATE revenda SET creditos = creditos + ?, vendidas = vendidas - 1 WHERE key = ?").bind(custo, key).run();
+      return json({ ok: false, reason: "server" });
+    }
+    await env.DB.prepare("INSERT INTO revenda_keys (k, rev, dias, label, t) VALUES (?, ?, ?, ?, ?)").bind(feita, key, Number(dias), label, now).run();
+    const n = await env.DB.prepare("SELECT creditos FROM revenda WHERE key = ?").bind(key).first();
+    return json({ ok: true, key: feita, creditos: n ? n.creditos : 0 });
+  }
+  return json({ ok: false, reason: "op" });
+}
+
+async function avisaComprador(env, key, dev, texto) {
+  await env.DB.prepare("INSERT INTO msgs (t, key, dev, de, autor, texto) VALUES (?, ?, ?, 'staff', 'Loja NOCRY', ?)").bind(Date.now(), key, dev, texto).run();
+}
+
+async function lojaPainel(env, me, owner, b, op, now) {
+  if (op === "loja_cfg") return json({ ok: true, cfg: await lojaCfg(env) });
+  if (op === "loja_cfg_salvar") {
+    if (!owner) return json({ ok: false, reason: "denied" }, 403);
+    const c = b.cfg || {};
+    const planos = (Array.isArray(c.planos) ? c.planos : []).slice(0, 8).map(planoLimpo);
+    const rev = {};
+    for (const d of ["7", "30", "90"]) rev[d] = clamp(toInt(c.revenda && c.revenda[d], 0), 0, 999);
+    const cfg = { pix: clean(c.pix, 120), pix_nome: clean(c.pix_nome, 60), contato: clean(c.contato, 160), planos, revenda: rev };
+    await env.DB.prepare("INSERT OR REPLACE INTO meta (k, v) VALUES ('loja', ?)").bind(JSON.stringify(cfg)).run();
+    return json({ ok: true, cfg });
+  }
+  if (op === "pedidos") {
+    const novos = (await env.DB.prepare(
+      "SELECT p.id, p.t, p.key, p.dev, p.nome, p.dias, p.preco, p.vip, p.img, p.status, k.label, d.brand, d.model FROM pedidos p LEFT JOIN keys k ON k.key = p.key LEFT JOIN devices d ON d.key = p.key AND d.dev = p.dev WHERE p.status = 'novo' ORDER BY p.id LIMIT 30"
+    ).all()).results;
+    const feitos = (await env.DB.prepare("SELECT id, t, t2, key, nome, preco, status, por, motivo FROM pedidos WHERE status != 'novo' ORDER BY id DESC LIMIT 30").all()).results;
+    const soma = await env.DB.prepare("SELECT COALESCE(SUM(preco), 0) s, COUNT(*) n FROM pedidos WHERE status = 'ok' AND t2 > ?").bind(now - 30 * DAY).first();
+    const esc = (x) => owner ? x : Object.assign({}, x, { key: String(x.key || "").slice(0, 4) + "…" });
+    return json({ ok: true, novos: novos.map(esc), feitos: feitos.map(esc), mes: { soma: soma ? soma.s : 0, n: soma ? soma.n : 0 } });
+  }
+  if (op === "pedido_ok" || op === "pedido_nao") {
+    const p = await env.DB.prepare("SELECT * FROM pedidos WHERE id = ? AND status = 'novo'").bind(toInt(b.id, 0)).first();
+    if (!p) return json({ ok: false, reason: "not_found" }, 404);
+    const por = me.key === "OWNER" ? "aucerola" : me.label;
+    if (op === "pedido_nao") {
+      const motivo = clean(b.motivo, 160) || "o comprovante não confere";
+      await env.DB.prepare("UPDATE pedidos SET status = 'recusado', por = ?, t2 = ?, motivo = ?, img = NULL WHERE id = ?").bind(por, now, motivo, p.id).run();
+      await avisaComprador(env, p.key, p.dev, "Seu pedido (" + p.nome + ") não foi aprovado: " + motivo + ". Se pagou certo, responda aqui com o comprovante.");
+      return json({ ok: true });
+    }
+    // aprova: soma os dias na key (a partir de hoje se já venceu) e o VIP
+    const k = await env.DB.prepare("SELECT exp FROM keys WHERE key = ?").bind(p.key).first();
+    if (k && k.exp) await env.DB.prepare("UPDATE keys SET exp = ?, revoked = 0 WHERE key = ?").bind(Math.max(k.exp, now) + p.dias * DAY, p.key).run();
+    if (p.vip) {
+      const v = await vipAte(env, p.key);
+      await env.DB.prepare("INSERT OR REPLACE INTO vip (key, ate) VALUES (?, ?)").bind(p.key, Math.max(v, now) + p.dias * DAY).run();
+    }
+    await env.DB.prepare("UPDATE pedidos SET status = 'ok', por = ?, t2 = ?, img = NULL WHERE id = ?").bind(por, now, p.id).run();
+    await avisaComprador(env, p.key, p.dev, "Pagamento aprovado! " + p.nome + (p.vip && !/vip/i.test(p.nome) ? " com VIP" : "") + " já está na sua key. Obrigado por apoiar o NOCRY.");
+    return json({ ok: true });
+  }
+  // revendedores: só o dono
+  if (!owner) return json({ ok: false, reason: "denied" }, 403);
+  if (op === "revenda_lista") {
+    const l = (await env.DB.prepare("SELECT key, nome, creditos, vendidas, t FROM revenda ORDER BY t DESC").all()).results;
+    return json({ ok: true, lista: l });
+  }
+  if (op === "revenda_salvar") {
+    const k = normKey(b.key);
+    if (!k) return json({ ok: false, reason: "key" });
+    if (b.remover) { await env.DB.prepare("DELETE FROM revenda WHERE key = ?").bind(k).run(); return json({ ok: true }); }
+    const existe = await env.DB.prepare("SELECT key FROM keys WHERE key = ?").bind(k).first();
+    if (!existe) return json({ ok: false, reason: "not_found" }, 404);
+    const nome = clean(b.nome, 30) || "revenda";
+    const mais = clamp(toInt(b.creditos, 0), -9999, 9999);
+    await env.DB.prepare("INSERT INTO revenda (key, nome, creditos, vendidas, t) VALUES (?, ?, MAX(0, ?), 0, ?) ON CONFLICT(key) DO UPDATE SET nome = excluded.nome, creditos = MAX(0, revenda.creditos + ?)")
+      .bind(k, nome, mais, now, mais).run();
+    return json({ ok: true });
+  }
+  return json({ ok: false, reason: "not_found" }, 404);
+}
+
+/** site do NOCRY: o que o app faz e os planos (preços vêm da loja do painel) */
+function siteHtml(cfg) {
+  const e = (x) => String(x == null ? "" : x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const brl = (v) => "R$ " + Number(v || 0).toFixed(2).replace(".", ",");
+  const planos = (cfg.planos || []).map((p) =>
+    '<li class="plano' + (p.vip ? " vip" : "") + '"><h3>' + e(p.nome) + '</h3><p class="preco">' + brl(p.preco) + '</p><p>' +
+    (p.vip ? "Tudo do app, temas exclusivos, selo VIP no rank e o dobro de pedidos pra IA." : "Tudo do app liberado por " + e(p.dias) + " dias.") + "</p></li>").join("");
+  const contato = cfg.contato ? '<p class="contato">Pra comprar ou tirar dúvida: <strong>' + e(cfg.contato) + "</strong></p>" : "";
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NOCRY — o app de quem joga Free Fire valendo</title><meta name="description" content="Modo competitivo, bypass, bot de fila, IA e rank pra quem joga Free Fire.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--f:#06070a;--c:#0f1218;--l:#222836;--t:#eef1f7;--m:#8a93a6;--a:#ff2a4d;--b:#ffb23f}
+*{box-sizing:border-box}body{margin:0;background:var(--f);color:var(--t);font:16px/1.6 Inter,system-ui,sans-serif}
+main{max-width:980px;margin:0 auto;padding:56px 22px 80px}
+.marca{font:700 15px "Chakra Petch",sans-serif;letter-spacing:.32em;color:var(--a)}
+h1{font:700 clamp(40px,8vw,84px)/.95 "Chakra Petch",sans-serif;margin:18px 0 18px;max-width:14ch}
+.sub{color:var(--m);max-width:56ch;font-size:18px}
+.mira{width:120px;height:120px;border:2px solid var(--a);border-radius:50%;position:relative;margin:36px 0 8px}
+.mira:before,.mira:after{content:"";position:absolute;background:var(--a)}.mira:before{left:50%;top:-14px;bottom:-14px;width:2px}.mira:after{top:50%;left:-14px;right:-14px;height:2px}
+h2{font:700 26px "Chakra Petch",sans-serif;margin:64px 0 16px}
+.coisas{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:2px;background:var(--l);border:2px solid var(--l)}
+.coisas div{background:var(--c);padding:20px}.coisas b{display:block;font:700 17px "Chakra Petch",sans-serif;margin-bottom:6px}.coisas span{color:var(--m);font-size:15px}
+ul{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.plano{border:2px solid var(--l);padding:22px;background:var(--c)}.plano.vip{border-color:var(--b)}
+.plano h3{margin:0;font:700 19px "Chakra Petch",sans-serif}.plano.vip h3{color:var(--b)}.preco{font:700 34px "Chakra Petch",sans-serif;margin:10px 0}
+.plano p:last-child{color:var(--m);font-size:15px;margin:0}
+.contato{margin-top:26px;color:var(--m)}.contato strong{color:var(--t)}
+footer{margin-top:70px;color:var(--m);font-size:13px}
+@media (prefers-reduced-motion:no-preference){.mira{animation:g 6s linear infinite}@keyframes g{to{transform:rotate(360deg)}}}
+</style></head><body><main>
+<div class="marca">NOCRY</div><div class="mira" aria-hidden="true"></div>
+<h1>Seu celular pronto pra partida valendo.</h1>
+<p class="sub">O NOCRY deixa o toque mais rápido, limpa o celular antes de jogar, acha as salas pra você no Discord e mostra quem está ganhando no rank.</p>
+<h2>O que vem no app</h2>
+<div class="coisas">
+<div><b>Modo competitivo</b><span>Toque e arrasto mais rápidos com um botão.</span></div>
+<div><b>Bot de fila</b><span>Entra nas filas de aposta e acha o ID e a senha da sala.</span></div>
+<div><b>IA do NOCRY</b><span>Você escreve do seu jeito e o app faz.</span></div>
+<div><b>Otimização</b><span>Fecha o que pesa e protege suas mensagens.</span></div>
+<div><b>Rank e missões</b><span>Moedas, nível, molduras e quem mais ganhou no mês.</span></div>
+<div><b>Caderninho</b><span>Saldo das apostas do dia, da semana e do mês.</span></div>
+</div>
+<h2>Planos</h2><ul>${planos}</ul>${contato}
+<footer>NOCRY · o pagamento é por pix e o comprovante vai pelo próprio app, na Loja.</footer>
+</main></body></html>`;
+}
+
 // ---------------------------------------------------------------- atendente automático do suporte
 // A IA responde primeiro no "Falar com a staff". Não atropela a staff: se uma pessoa da staff respondeu nos
 // últimos 30 min, fica quieta. Assuntos de dinheiro, key e bloqueio ela passa pra staff.
@@ -1913,6 +2131,18 @@ export default {
 
       if (req.method === "GET" && path === "/health") {
         return json({ ok: true, db: !!env.DB, owner: ownerKey(env) !== "", sign: !!env.SIGN_KEY });
+      }
+      if (req.method === "GET" && path === "/site") {
+        await init(env);
+        return new Response(siteHtml(await lojaCfg(env)), {
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "public, max-age=300",
+            "content-security-policy": "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'",
+            "x-content-type-options": "nosniff",
+            "referrer-policy": "no-referrer",
+          },
+        });
       }
       if (req.method === "GET" && (path === "/" || path === "/admin")) {
         return new Response(PANEL, {
@@ -2246,7 +2476,8 @@ input[type=password]{font-family:var(--mono);text-transform:none}
     chat: "M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.7A8 8 0 1 1 21 12z",
     star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z",
     bell: "M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4",
-    send: "M22 2L11 13M22 2l-7 20-4-9-9-4z"
+    send: "M22 2L11 13M22 2l-7 20-4-9-9-4z",
+    loja: "M5 8h14l-1.5 12h-11zM9 8V6a3 3 0 0 1 6 0v2"
   };
   function ico(n, s) {
     var v = document.createElementNS(NS, "svg");
@@ -2508,7 +2739,7 @@ input[type=password]{font-family:var(--mono);text-transform:none}
   }
 
   // ------------------------------------------------------------ telas
-  var TABS = [["live", "AO VIVO", "live"], ["hist", "HISTÓRICO", "hist"], ["keys", "KEYS", "key"], ["new", "CRIAR", "plus"], ["sup", "SUPORTE", "chat"], ["mais", "EXTRAS", "star"], ["log", "REGISTROS", "list"]];
+  var TABS = [["live", "AO VIVO", "live"], ["hist", "HISTÓRICO", "hist"], ["keys", "KEYS", "key"], ["new", "CRIAR", "plus"], ["sup", "SUPORTE", "chat"], ["mais", "EXTRAS", "star"], ["loja", "LOJA", "loja"], ["log", "REGISTROS", "list"]];
   function irPara(t, recarregaHist) {
     if (t === "log" && S.me.role !== "owner") t = "live";
     S.tab = t;
@@ -2521,6 +2752,7 @@ input[type=password]{font-family:var(--mono);text-transform:none}
     if (t === "log") carregaLog();
     if (t === "sup") carregaSup();
     if (t === "mais") { carregaUso(); carregaEv(); }
+    if (t === "loja") carregaLoja();
   }
   function topo() {
     var owner = S.me.role === "owner";
@@ -2537,7 +2769,7 @@ input[type=password]{font-family:var(--mono);text-transform:none}
     var on = S.live ? (S.live.online || []).length : 0;
     navEl = h("div", { class: "nav" }, h("div", { class: "in" }, TABS.filter(function (t) { return owner || t[0] !== "log"; }).map(function (t) {
       return h("button", { class: S.tab === t[0] ? "on" : null, onclick: function () { irPara(t[0], t[0] === "hist"); } }, [
-        h("span", { class: "ni" }, [ico(t[2], 19), t[0] === "live" && on ? h("b", { class: "nb", text: String(on) }) : t[0] === "sup" && supNovas() ? h("b", { class: "nb", style: "background:var(--warn)", text: String(supNovas()) }) : null]),
+        h("span", { class: "ni" }, [ico(t[2], 19), t[0] === "live" && on ? h("b", { class: "nb", text: String(on) }) : t[0] === "sup" && supNovas() ? h("b", { class: "nb", style: "background:var(--warn)", text: String(supNovas()) }) : t[0] === "loja" && S.loja && S.loja.novos && S.loja.novos.length ? h("b", { class: "nb", style: "background:var(--warn)", text: String(S.loja.novos.length) }) : null]),
         t[1]
       ]);
     })));
@@ -2552,7 +2784,7 @@ input[type=password]{font-family:var(--mono);text-transform:none}
     var wrap = h("div", { class: "wrap" });
     wrap.appendChild(topo());
     var t = S.tab;
-    wrap.appendChild(t === "hist" ? historico() : t === "keys" ? keysView() : t === "new" ? criar() : t === "log" ? registros() : t === "sup" ? suporte() : t === "mais" ? extras() : vivo());
+    wrap.appendChild(t === "hist" ? historico() : t === "keys" ? keysView() : t === "new" ? criar() : t === "log" ? registros() : t === "sup" ? suporte() : t === "mais" ? extras() : t === "loja" ? loja() : vivo());
     app.appendChild(wrap);
     app.appendChild(nav());
     if (manter) window.scrollTo(0, y);
@@ -2792,6 +3024,126 @@ input[type=password]{font-family:var(--mono);text-transform:none}
   function carregaUso() { return api("uso").then(function (j) { S.uso = j; if (S.tab === "mais") render(true); }).catch(falha); }
   function carregaEv() { return api("ev_lista").then(function (j) { S.evs = j.eventos || []; if (S.tab === "mais") render(true); }).catch(falha); }
   function dataHora(t) { var d = new Date(t); return pad(d.getDate()) + "/" + pad(d.getMonth() + 1) + " " + hora(t); }
+  // ---- loja: pedidos com comprovante, preços e pix, revendedores
+  function carregaLoja() {
+    var ps = [api("pedidos").then(function (j) { S.loja = j; }), api("loja_cfg").then(function (j) { if (!S.lojaEd) S.lojaCfg = j.cfg; })];
+    if (S.me.role === "owner") ps.push(api("revenda_lista").then(function (j) { S.revs = j.lista || []; }));
+    return Promise.all(ps).then(function () { if (S.tab === "loja") render(true); else atualizaNav(); }).catch(falha);
+  }
+  function brl(v) { return "R$ " + Number(v || 0).toFixed(2).replace(".", ","); }
+  function cartaoPedido(p) {
+    var motivo = h("input", { placeholder: "MOTIVO SE FOR RECUSAR (EX.: VALOR ERRADO)", maxlength: "160" });
+    var img = p.img ? h("img", { src: "data:image/jpeg;base64," + p.img, alt: "comprovante", style: "width:100%;max-height:420px;object-fit:contain;border-radius:10px;margin-top:10px;background:#000;cursor:zoom-in" }) : null;
+    if (img) img.onclick = function () { img.style.maxHeight = img.style.maxHeight === "none" ? "420px" : "none"; };
+    return h("div", { class: "card" }, [
+      h("div", { class: "row", style: "justify-content:space-between;gap:10px;flex-wrap:wrap" }, [
+        h("div", null, [h("div", { class: "lbl", text: (p.label || p.key) + " · " + dataHora(p.t) }), h("div", { class: "lead", style: "margin-top:4px", text: p.nome + (p.vip ? " · VIP" : "") + " · " + brl(p.preco) })]),
+        h("div", { class: "lead", text: ((p.brand || "") + " " + (p.model || "")).trim() })
+      ]),
+      img,
+      h("div", { class: "field" }, [motivo]),
+      h("div", { class: "row", style: "gap:8px;margin-top:10px" }, [
+        h("button", { class: "btn p", text: "APROVAR", onclick: function () {
+          confirma("APROVAR O PAGAMENTO?", "A KEY GANHA " + p.dias + " DIAS" + (p.vip ? " E O VIP" : "") + " NA HORA. CONFIRA SE O PIX CAIU NA SUA CONTA.", "APROVAR", false, function () {
+            api("pedido_ok", { id: p.id }).then(function () { toast("APROVADO"); carregaLoja(); }).catch(falha);
+          });
+        } }),
+        h("button", { class: "btn d", text: "RECUSAR", onclick: function () {
+          api("pedido_nao", { id: p.id, motivo: motivo.value }).then(function () { toast("RECUSADO"); carregaLoja(); }).catch(falha);
+        } })
+      ])
+    ]);
+  }
+  function loja() {
+    var box = h("div"), owner = S.me.role === "owner";
+    box.appendChild(h("div", { class: "h1", text: "LOJA" }));
+    box.appendChild(h("div", { class: "lead", text: "A PESSOA PAGA PELO PIX E MANDA O COMPROVANTE NO APP · VOCÊ CONFERE E APROVA AQUI" }));
+    if (!S.loja) { box.appendChild(carregando()); return box; }
+    var L = S.loja;
+    box.appendChild(h("div", { class: "stats" }, [
+      stat((L.novos || []).length, "ESPERANDO APROVAR", "clock", "AGORA", "warn"),
+      stat((L.mes || {}).n, "VENDAS APROVADAS", "check", "30 DIAS", "ok"),
+      stat(brl((L.mes || {}).soma), "VENDIDO", "loja", "30 DIAS", "info")
+    ]));
+    box.appendChild(sec("ESPERANDO VOCÊ", (L.novos || []).length));
+    if (!(L.novos || []).length) box.appendChild(vazio("check", "NENHUM PEDIDO NOVO", "QUANDO ALGUÉM MANDAR UM COMPROVANTE NO APP, APARECE AQUI."));
+    else (L.novos || []).forEach(function (p) { box.appendChild(cartaoPedido(p)); });
+    if ((L.feitos || []).length) {
+      box.appendChild(sec("RESOLVIDOS", L.feitos.length));
+      box.appendChild(h("div", { class: "card" }, L.feitos.map(function (p) {
+        return h("div", { class: "row", style: "justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)" }, [
+          h("span", { text: dataHora(p.t2 || p.t) + " · " + p.nome + " · " + brl(p.preco) }),
+          chip(p.status === "ok" ? "ok" : "bad", null, (p.status === "ok" ? "APROVADO" : "RECUSADO") + (p.por ? " · " + p.por : ""))
+        ]);
+      })));
+    }
+    if (!owner) return box;
+    // preços e pix
+    var C = S.lojaCfg || { planos: [], revenda: {} };
+    S.lojaEd = S.lojaEd || null;
+    box.appendChild(sec("PREÇOS E PIX"));
+    var f = h("div", { class: "card" });
+    var campo = function (rot, k, ph) {
+      var i = h("input", { value: C[k] || "", placeholder: ph });
+      i.addEventListener("input", function () { C[k] = i.value; S.lojaEd = 1; });
+      return h("div", { class: "field" }, [h("label", { text: rot }), i]);
+    };
+    f.appendChild(campo("CHAVE PIX (SEM ELA A LOJA FICA FECHADA)", "pix", "E-MAIL, CPF, TELEFONE OU ALEATÓRIA"));
+    f.appendChild(campo("NOME QUE APARECE NO PIX", "pix_nome", "EX.: SEU NOME"));
+    f.appendChild(campo("CONTATO (APARECE NA LOJA E NO SITE)", "contato", "EX.: DISCORD DO NOCRY"));
+    f.appendChild(h("div", { class: "lbl", style: "margin-top:14px", text: "PLANOS" }));
+    (C.planos || []).forEach(function (p, i) {
+      var nome = h("input", { value: p.nome, placeholder: "NOME" }), dias = h("input", { value: p.dias, type: "number", placeholder: "DIAS" });
+      var preco = h("input", { value: p.preco, type: "number", step: "0.01", placeholder: "PREÇO" });
+      var vip = h("input", { type: "checkbox" }); vip.checked = !!p.vip;
+      nome.oninput = function () { p.nome = nome.value; S.lojaEd = 1; };
+      dias.oninput = function () { p.dias = Number(dias.value); S.lojaEd = 1; };
+      preco.oninput = function () { p.preco = Number(preco.value); S.lojaEd = 1; };
+      vip.onchange = function () { p.vip = vip.checked; S.lojaEd = 1; };
+      f.appendChild(h("div", { class: "row", style: "gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap" }, [
+        h("div", { class: "grow" }, [nome]), h("div", { style: "width:80px" }, [dias]), h("div", { style: "width:100px" }, [preco]),
+        h("label", { class: "row", style: "gap:4px;align-items:center" }, [vip, "VIP"]),
+        h("button", { class: "btn", text: "TIRAR", onclick: function () { C.planos.splice(i, 1); S.lojaEd = 1; render(true); } })
+      ]));
+    });
+    f.appendChild(h("button", { class: "btn", style: "margin-top:10px", text: "+ PLANO", onclick: function () { C.planos.push({ id: "p" + Date.now().toString(36), nome: "30 dias", dias: 30, preco: 25, vip: false }); S.lojaEd = 1; render(true); } }));
+    f.appendChild(h("div", { class: "lbl", style: "margin-top:16px", text: "CRÉDITOS QUE O REVENDEDOR GASTA POR KEY (0 = NÃO PODE)" }));
+    C.revenda = C.revenda || {};
+    f.appendChild(h("div", { class: "row", style: "gap:8px;margin-top:6px" }, ["7", "30", "90"].map(function (d) {
+      var i = h("input", { value: C.revenda[d] || 0, type: "number" });
+      i.oninput = function () { C.revenda[d] = Number(i.value); S.lojaEd = 1; };
+      return h("div", { class: "grow field", style: "margin-top:0" }, [h("label", { text: d + " DIAS" }), i]);
+    })));
+    f.appendChild(h("button", { class: "btn p", style: "margin-top:14px", text: "SALVAR PREÇOS", onclick: function () {
+      api("loja_cfg_salvar", { cfg: C }).then(function (j) { S.lojaCfg = j.cfg; S.lojaEd = null; toast("PREÇOS SALVOS"); render(true); }).catch(falha);
+    } }));
+    f.appendChild(h("div", { class: "lead", style: "margin-top:12px", text: "SITE COM OS PLANOS: " + location.origin + "/site" }));
+    box.appendChild(f);
+    // revendedores
+    box.appendChild(sec("REVENDEDORES", (S.revs || []).length));
+    var nk = h("input", { placeholder: "KEY DO REVENDEDOR" }), nn = h("input", { placeholder: "NOME DELE" }), nc = h("input", { type: "number", placeholder: "CRÉDITOS", value: "10" });
+    box.appendChild(h("div", { class: "card" }, [
+      h("div", { class: "lbl", text: "TORNAR UMA KEY REVENDEDORA (OU DAR MAIS CRÉDITOS)" }),
+      h("div", { class: "row", style: "gap:8px;margin-top:8px;flex-wrap:wrap" }, [h("div", { class: "grow" }, [nk]), h("div", { class: "grow" }, [nn]), h("div", { style: "width:110px" }, [nc])]),
+      h("button", { class: "btn p", style: "margin-top:10px", text: "SALVAR", onclick: function () {
+        api("revenda_salvar", { key: nk.value, nome: nn.value, creditos: Number(nc.value) }).then(function () { toast("REVENDEDOR SALVO"); carregaLoja(); }).catch(falha);
+      } })
+    ]));
+    (S.revs || []).forEach(function (r) {
+      var mais = function (n) { return function () { api("revenda_salvar", { key: r.key, nome: r.nome, creditos: n }).then(function () { carregaLoja(); }).catch(falha); }; };
+      box.appendChild(h("div", { class: "card row", style: "justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center" }, [
+        h("div", null, [h("div", { class: "lbl", text: r.nome + " · " + r.key }), h("div", { class: "lead", style: "margin-top:4px", text: r.creditos + " CRÉDITOS · " + r.vendidas + " KEYS CRIADAS" })]),
+        h("div", { class: "row", style: "gap:6px" }, [
+          h("button", { class: "btn", text: "+10", onclick: mais(10) }), h("button", { class: "btn", text: "−10", onclick: mais(-10) }),
+          h("button", { class: "btn d", text: "TIRAR", onclick: function () { confirma("TIRAR REVENDEDOR?", "ELE PERDE OS CRÉDITOS. AS KEYS QUE ELE JÁ CRIOU CONTINUAM VALENDO.", "TIRAR", true, function () {
+            api("revenda_salvar", { key: r.key, remover: true }).then(function () { carregaLoja(); }).catch(falha);
+          }); } })
+        ])
+      ]));
+    });
+    return box;
+  }
+
   function extras() {
     var box = h("div"), owner = S.me.role === "owner";
     box.appendChild(h("div", { class: "h1", text: "EXTRAS" }));
@@ -3263,6 +3615,7 @@ input[type=password]{font-family:var(--mono);text-transform:none}
     if (S.tab === "log") carregaLog();
     if (S.tab === "sup") carregaSup();
     if (S.tab === "mais") { carregaUso(); carregaEv(); }
+    if (S.tab === "loja") carregaLoja();
     if (S.tab !== "sup") carregaSup();
   }
 

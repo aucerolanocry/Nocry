@@ -574,6 +574,15 @@ class HomeScreen(a: MainActivity) : Screen(a) {
     private fun avisos(c: android.content.Context) {
         // favoritos fixados pela pessoa (Organizar início): fileira no topo. Sem favorito, nada muda
         Favoritos.fileira(act)?.let { add(it, 12) }
+        // key perto de vencer: atalho pra renovar na Loja
+        run {
+            val exp = License.expira()
+            val falta = exp - System.currentTimeMillis()
+            if (exp > 0 && falta in 1..5 * 86400_000L && !License.isOwner()) {
+                val dias = (falta / 86400_000L).toInt()
+                add(Ui.faixaAviso(c, if (dias <= 0) "Sua key vence hoje" else "Sua key vence em $dias ${if (dias == 1) "dia" else "dias"}", "renovar") { act.abre(LojaScreen(act)) }, 12)
+            }
+        }
         // a tela ficou alterada pelo modo carregador (que saiu do app)
         if (Prefs.densOrig != null) {
             val aviso = Ui.dica(c, if (voltandoTela) "Voltando a tela ao normal..." else

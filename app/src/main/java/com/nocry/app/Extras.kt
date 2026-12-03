@@ -70,6 +70,7 @@ object Comunidade {
 
     fun doPing(c: Context, j: JSONObject) {
         val app = c.applicationContext
+        if (j.has("vip_ate")) Vip.guarda(j.optLong("vip_ate"))
         val mEm = j.optLong("manut_em", 0L)
         if (mEm != manutEm) { manutEm = mEm; versao++ }
         val antes = "${aviso?.first}|$supNovas|$evMax"
@@ -467,7 +468,7 @@ object Rank {
     class Linha(val apelido: String, val vit: Int, val der: Int, val valor: Double, val byp: Int, val seq: Int, val eu: Boolean,
                 val uso: Int = 0, val dono: Boolean = false, val frase: String = "",
                 val jog: Double = 0.0, val salas: Int = 0, val vals: Map<Double, Int> = emptyMap(), val estilo: String = "ouro",
-                val pid: String = "", val nivel: Int = 0, val vet: Int = 0, val mold: String = "", val fv: Long = 0)
+                val pid: String = "", val nivel: Int = 0, val vet: Int = 0, val mold: String = "", val fv: Long = 0, val vip: Boolean = false)
 
     /** tempo com o app aberto (em ms), no total e no mês */
     fun contaUso(ms: Long) {
@@ -543,7 +544,7 @@ object Rank {
                     val v = JSONObject(o.optString("vals", "{}"))
                     v.keys().asSequence().mapNotNull { k -> k.toDoubleOrNull()?.let { it to v.optInt(k) } }.toMap()
                 } catch (_: Throwable) { emptyMap() }, o.optString("estilo").ifEmpty { "ouro" },
-                o.optString("pid"), o.optInt("nivel"), o.optInt("vet"), o.optString("mold"), o.optLong("fv"))
+                o.optString("pid"), o.optInt("nivel"), o.optInt("vet"), o.optString("mold"), o.optLong("fv"), o.optBoolean("vip"))
         } }
     }
 }
@@ -1085,7 +1086,8 @@ class RankScreen(a: MainActivity) : Screen(a) {
         if (r.fv > 0) Conta.fotoDe(c, r.pid, r.fv) { b -> if (b != null) av.foto = b }
         val col = Ui.vbox(c)
         col.addView(Ui.text(c, r.apelido + if (r.eu) " (você)" else "", 14f, Ui.TEXT, true).also { t -> Ui.umaLinha(t, 10) })
-        if (r.nivel > 0) col.addView(Ui.text(c, "nível ${r.nivel}" + (Conta.selo(r.vet)?.let { " · ★ $it" } ?: ""), 10f, Theme.luz1(), true), Ui.lp(top = 2, c = c))
+        if (r.nivel > 0 || r.vip) col.addView(Ui.text(c, listOfNotNull(if (r.vip) "VIP" else null, if (r.nivel > 0) "nível ${r.nivel}" else null, Conta.selo(r.vet)?.let { "★ $it" }).joinToString(" · "),
+            10f, if (r.vip) 0xFFFFC94A.toInt() else Theme.luz1(), true), Ui.lp(top = 2, c = c))
         col.addView(Ui.text(c, "${r.der} derrotas" + (if (r.seq >= 2) " · ${r.seq} vitórias seguidas" else ""), 10f, Ui.MUTED), Ui.lp(top = 2, c = c))
         h.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         k.addView(h)

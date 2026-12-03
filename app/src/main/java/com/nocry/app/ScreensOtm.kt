@@ -1114,6 +1114,7 @@ class SobreScreen(a: MainActivity) : Screen(a) {
         }, 8)
         add(Ui.row(c, "Página de download", "github.com/" + Const.REPO, R.drawable.ic_download) { abre(link) }, 8)
         add(Ui.row(c, "O que mudou", "as novidades e consertos de cada versão", R.drawable.ic_log) { act.abre(HistoricoScreen(act)) }, 8)
+        add(Ui.row(c, "Loja NOCRY", "renovar a key e o Plano VIP", R.drawable.ic_crown) { act.abre(LojaScreen(act)) }, 8)
 
         // ---------------- creditos ----------------
         add(Ui.text(c, "App desenvolvido por Aucerola · ADB embutido: libadb-android (Muntashir Al-Islam), licença Apache-2.0.", 9.5f, Ui.MUTED), 22)
