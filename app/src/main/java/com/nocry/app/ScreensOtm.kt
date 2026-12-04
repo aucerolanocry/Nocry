@@ -116,6 +116,25 @@ class OtmScreen(a: MainActivity) : Screen(a) {
             "FULL: fecha e congela tudo, até mensagens e apps do sistema. Com o FF aberto, fecha de novo o que voltar. Desliga localização, notificações por cima e dados móveis em 2º plano (menos FF e NOCRY). WhatsApp e cia só avisam depois que desativar."
             else "NORMAL: fecha e congela os apps que você instalou e o lixo do Google/Xiaomi. Mensagens (WhatsApp etc.) continuam avisando.",
             if (full) Ui.Dica.AVISO else Ui.Dica.INFO), 8)
+        if (full) {
+            val res = Otm.resolucaoFF()
+            val extras = ArrayList<View>()
+            if (android.os.Build.VERSION.SDK_INT >= 33) extras.add(Ui.item(c, "Resolução do FF", "menor = mais FPS e menos calor (a imagem fica menos nítida). Vale ao abrir o FF de novo", R.drawable.ic_sliders,
+                if (res == 100) "normal" else "$res%") {
+                Ui.dialogEscolha(act, "RESOLUÇÃO DO FF", listOf("Normal (100%)", "90%", "80%", "70% (celular fraco)")) { i ->
+                    Otm.resolucaoFF(listOf(100, 90, 80, 70)[i])
+                    if (Otm.status().first) Ui.toast(act, "VALE QUANDO OTIMIZAR DE NOVO")
+                    redesenha()
+                }
+            })
+            if (ehXiaomi()) extras.add(Ui.itemChave(c, "Destravar o limite da Xiaomi", "desliga o Joyose, que segura o FPS e a CPU nos jogos. Pode esquentar mais. Volta ao desativar", Otm.joyose(), R.drawable.ic_bolt) { v ->
+                if (v) Ui.dialogConfirma(act, "DESTRAVAR O LIMITE?", "O Joyose é o serviço da Xiaomi que segura o desempenho nos jogos pra o celular não esquentar. Sem ele o FF pode rodar mais solto, mas o celular esquenta mais e a bateria acaba mais rápido. Volta ao normal quando desativar a otimização.", "DESTRAVAR") {
+                    Otm.joyose(true); if (Otm.status().first) Ui.toast(act, "VALE QUANDO OTIMIZAR DE NOVO"); redesenha()
+                } else { Otm.joyose(false); if (Otm.status().first) Ui.toast(act, "VOLTA AO NORMAL QUANDO DESATIVAR"); redesenha() }
+                if (v) redesenha()
+            })
+            if (extras.isNotEmpty()) add(Ui.grupo(c, "turbo do FULL (opcional)", extras), 12)
+        }
 
         if (on) {
             add(Ui.button(c, "desativar (descongela tudo)", Ui.Kind.DANGER, R.drawable.ic_stop) { act.abre(RunScreen(act, "Desativando") { log -> Otm.desativar(log).also { if (it) Presenca.evento("modo_off", "OTIMIZAÇÃO") } }) }, 14)

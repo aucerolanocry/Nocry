@@ -166,7 +166,27 @@ if [ "${FULL:-0}" = 1 ]; then      # FULL: tudo que e real e volta ao desativar 
   [ "$SDK" -ge 29 ] && par f_lat
 fi
 [ "$PERF" = 1 ] && [ "$SDK" -ge 30 ] && par f_perf
-if [ "$SDK" -ge 31 ]; then for p in $GAMES; do par f_jogo "$p"; done; fi
+f_res() {      # Android 13+: o FF desenha numa resolução menor (mais FPS e menos calor). Só vale se o jogo não cuida disso sozinho; volta ao desativar
+  p="$1"
+  prev=$(cmd device_config get game_overlay "$p" </dev/null 2>/dev/null | tr -d '\r')
+  case "$prev" in *[!A-Za-z0-9=.,:_]*) return ;; esac
+  echo "O|$p|${prev:-null}"
+  cmd device_config put game_overlay "$p" "mode=2,downscaleFactor=$RES" </dev/null >/dev/null 2>&1
+  [ "$(cmd device_config get game_overlay "$p" </dev/null 2>/dev/null | tr -d '\r')" = "mode=2,downscaleFactor=$RES" ] && echo "RS|$p|1"
+}
+f_resjogo() {      # a resolução tem que estar marcada antes de pedir o modo desempenho (ela vale nesse modo)
+  if [ -n "${RES:-}" ] && [ "$SDK" -ge 33 ]; then f_res "$1"; fi
+  f_jogo "$1"
+}
+f_joy() {      # Xiaomi: o Joyose segura a CPU/GPU e o FPS dos jogos pra esquentar menos. OPCIONAL (o dono liga): volta ao desativar
+  p=com.xiaomi.joyose
+  pm path "$p" </dev/null >/dev/null 2>&1 || return
+  pm list packages -d </dev/null 2>/dev/null | grep -q "^package:$p\$" && return
+  pm disable-user --user 0 "$p" </dev/null >/dev/null 2>&1
+  pm list packages -d </dev/null 2>/dev/null | grep -q "^package:$p\$" && { echo "X|$p"; echo "JOY|1"; }
+}
+[ -n "$XIAOMI" ] && [ "${JOY:-0}" = 1 ] && par f_joy
+if [ "$SDK" -ge 31 ]; then for p in $GAMES; do par f_resjogo "$p"; done; fi
 for p in $LIB; do par libera "$p"; done
 wait
 tm ajustes

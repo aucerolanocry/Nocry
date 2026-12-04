@@ -18,7 +18,15 @@ import org.json.JSONObject
  * Não conversa com o servidor do FF nem usa token: é só o celular tocando sozinho na tela.
  */
 object SalaBot {
-    class Passo(val x: Int, val y: Int, val espera: Long, val texto: String)
+    /**
+     * um passo gravado. Posição guardada em fração da tela de toque (0..1, celular em pé), assim serve
+     * em qualquer giro: na hora de repetir o app vê como a tela está girada e converte.
+     * x2 < 0 = toque; senão é arrastar de (x1,y1) até (x2,y2) em dur ms
+     */
+    class Passo(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val dur: Long, val espera: Long, val texto: String) {
+        val arrasta: Boolean get() = x2 >= 0f
+        fun comTexto(t: String) = Passo(x1, y1, x2, y2, dur, espera, t)
+    }
 
     @Volatile var gravando = false
         private set
@@ -27,17 +35,26 @@ object SalaBot {
     @Volatile var estado = ""
     @Volatile var versao = 0
     @Volatile private var stream: AdbStream? = null
+    @Volatile private var ouvindoDesde = 0L
+    @Volatile private var parandoEm = 0L
+    @Volatile private var devToque = ""
     private const val ID_NOTIF = 7305
 
     fun passos(): List<Passo> = try {
-        val a = JSONArray(Prefs.extraTxt("sala_passos") ?: "[]")
-        (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { Passo(it.optInt("x"), it.optInt("y"), it.optLong("e"), it.optString("tx")) } }
+        val a = JSONArray(Prefs.extraTxt("sala_passos2") ?: "[]")
+        (0 until a.length()).mapNotNull { i ->
+            a.optJSONObject(i)?.let {
+                Passo(it.optDouble("x1").toFloat(), it.optDouble("y1").toFloat(), it.optDouble("x2", -1.0).toFloat(), it.optDouble("y2", -1.0).toFloat(),
+                    it.optLong("d"), it.optLong("e"), it.optString("tx"))
+            }
+        }
     } catch (_: Throwable) { emptyList() }
 
     fun salvar(l: List<Passo>) {
         val a = JSONArray()
-        for (p in l) a.put(JSONObject().put("x", p.x).put("y", p.y).put("e", p.espera).put("tx", p.texto))
-        Prefs.extraTxt("sala_passos", a.toString()); versao++
+        for (p in l) a.put(JSONObject().put("x1", p.x1.toDouble()).put("y1", p.y1.toDouble()).put("x2", p.x2.toDouble()).put("y2", p.y2.toDouble())
+            .put("d", p.dur).put("e", p.espera).put("tx", p.texto))
+        Prefs.extraTxt("sala_passos2", a.toString()); versao++
     }
 
     var senha: String
@@ -56,42 +73,63 @@ object SalaBot {
         return try { c.startActivity(c.packageManager.getLaunchIntentForPackage(p)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true } catch (_: Throwable) { false }
     }
 
-    // ---------------------------------------------------------------- tela do aparelho
-    private class Toque(val dev: String, val maxX: Int, val maxY: Int)
+    private fun log(m: String) { try { NLog.add("sala", m) } catch (_: Throwable) {} }
 
-    /** acha o "touchscreen" no getevent (o que tem ABS_MT_POSITION_X) e o máximo de X e Y */
+    // ---------------------------------------------------------------- tela do aparelho
+    private class Toque(val dev: String, val nome: String, val maxX: Int, val maxY: Int)
+
+    /**
+     * acha a tela de toque no getevent: o aparelho que tem ABS_MT_POSITION_X (ou ABS_X).
+     * Se tiver mais de um, prefere o que é "direto" (INPUT_PROP_DIRECT = tela de toque de verdade)
+     */
     private fun acharToque(): Toque? {
         val r = Adb.exec("getevent -lp </dev/null 2>/dev/null", 10000)
         if (!r.ok) return null
-        var dev = ""; var mx = -1; var my = -1
-        var achado: Toque? = null
+        class Cand(val dev: String) { var nome = ""; var mx = -1; var my = -1; var sx = -1; var sy = -1; var direto = false }
+        val cands = ArrayList<Cand>()
+        var atual: Cand? = null
+        fun max(l: String) = Regex("max (\\d+)").find(l)?.groupValues?.get(1)?.toIntOrNull() ?: -1
         for (l in r.out.lines()) {
-            if (l.startsWith("add device")) {
-                if (achado == null && dev.isNotEmpty() && mx > 0 && my > 0) achado = Toque(dev, mx, my)
-                dev = l.substringAfter(": ", "").trim(); mx = -1; my = -1
-            } else if (l.contains("ABS_MT_POSITION_X")) mx = Regex("max (\\d+)").find(l)?.groupValues?.get(1)?.toIntOrNull() ?: -1
-            else if (l.contains("ABS_MT_POSITION_Y")) my = Regex("max (\\d+)").find(l)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+            when {
+                l.startsWith("add device") -> atual = Cand(l.substringAfter(": ", "").trim()).also { cands.add(it) }
+                l.trim().startsWith("name:") -> atual?.nome = l.substringAfter("\"").substringBefore("\"")
+                l.contains("ABS_MT_POSITION_X") -> atual?.mx = max(l)
+                l.contains("ABS_MT_POSITION_Y") -> atual?.my = max(l)
+                Regex("\\bABS_X\\b").containsMatchIn(l) -> atual?.sx = max(l)
+                Regex("\\bABS_Y\\b").containsMatchIn(l) -> atual?.sy = max(l)
+                l.contains("INPUT_PROP_DIRECT") -> atual?.direto = true
+            }
         }
-        if (achado == null && dev.isNotEmpty() && mx > 0 && my > 0) achado = Toque(dev, mx, my)
-        return achado
+        val c = cands.filter { it.mx > 0 && it.my > 0 }.sortedByDescending { it.direto }.firstOrNull()
+            ?: cands.filter { it.sx > 0 && it.sy > 0 && it.direto }.firstOrNull()
+            ?: return null
+        return if (c.mx > 0) Toque(c.dev, c.nome, c.mx, c.my) else Toque(c.dev, c.nome, c.sx, c.sy)
     }
 
-    /** tamanho natural da tela (em pé) e o giro atual (0..3) */
-    private fun tela(): Triple<Int, Int, Int> {
+    /** tamanho natural da tela (em pé): largura, altura */
+    private fun tamanho(): Pair<Int, Int> {
         val tam = Adb.exec("wm size", 5000).out
         val m = Regex("Physical size: (\\d+)x(\\d+)").find(tam)
         val w = m?.groupValues?.get(1)?.toIntOrNull() ?: 1080
         val h = m?.groupValues?.get(2)?.toIntOrNull() ?: 2400
-        val inp = Adb.exec("dumpsys input | grep -m1 -E 'orientation=|SurfaceOrientation'", 8000).out
-        val rot = Regex("orientation=(\\d)").find(inp)?.groupValues?.get(1)?.toIntOrNull()
-            ?: Regex("SurfaceOrientation: (\\d)").find(inp)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        return Triple(minOf(w, h), maxOf(w, h), rot)
+        return minOf(w, h) to maxOf(w, h)
     }
 
-    /** ponto cru do touchscreen → ponto que o "input tap" entende no giro atual */
-    private fun converte(rx: Int, ry: Int, t: Toque, w: Int, h: Int, rot: Int): Pair<Int, Int> {
-        val px = rx * w / (t.maxX + 1)
-        val py = ry * h / (t.maxY + 1)
+    /** como a tela está girada agora (0 em pé, 1 = 90°, 2 = 180°, 3 = 270°) */
+    private fun rotacao(): Int {
+        val o = Adb.exec("dumpsys input | grep -E 'Viewport INTERNAL|SurfaceOrientation' | head -4", 8000).out
+        Regex("Viewport INTERNAL[^\\n]*orientation=(\\d)").find(o)?.let { return it.groupValues[1].toInt() }
+        Regex("SurfaceOrientation:\\s*(\\d)").find(o)?.let { return it.groupValues[1].toInt() }
+        val w = Adb.exec("dumpsys window displays | grep -m2 -E 'mRotation|mCurrentRotation|rotation='", 8000).out
+        Regex("ROTATION_(\\d+)").find(w)?.let { return (it.groupValues[1].toInt() / 90) % 4 }
+        Regex("(?:mRotation|mCurrentRotation|rotation)=(\\d)").find(w)?.let { return it.groupValues[1].toInt() }
+        return 0
+    }
+
+    /** fração da tela de toque (em pé) → ponto que o "input" entende com a tela girada */
+    private fun ponto(fx: Float, fy: Float, w: Int, h: Int, rot: Int): Pair<Int, Int> {
+        val px = (fx * w).toInt().coerceIn(1, w - 1)
+        val py = (fy * h).toInt().coerceIn(1, h - 1)
         return when (rot) {
             1 -> py to (w - px)
             2 -> (w - px) to (h - py)
@@ -104,56 +142,106 @@ object SalaBot {
     fun ensinar(c: Context) {
         if (gravando || rodando) return
         val app = c.applicationContext
-        gravando = true; estado = "preparando..."; versao++
+        gravando = true; ouvindoDesde = 0L; parandoEm = 0L; estado = "preparando..."; versao++
         Thread {
+            var linhas = 0
+            val amostra = ArrayList<String>()
             try {
                 if (!Adb.ensure(app)) { estado = "O ADB não está ligado. Ligue na Conexão primeiro."; return@Thread }
-                val t = acharToque() ?: run { estado = "Não achei a tela de toque deste celular no ADB."; return@Thread }
-                if (!abrirFF(app)) { estado = "Free Fire não instalado."; return@Thread }
-                Thread.sleep(2500)
-                val (w, h, rot) = tela()
-                val novos = ArrayList<Passo>()
-                var x = -1; var y = -1; var desceu = false; var ultimo = System.currentTimeMillis()
+                val t = acharToque() ?: run { estado = "Não achei a tela de toque deste celular no ADB."; log("getevent -lp não mostrou tela de toque"); return@Thread }
+                devToque = t.dev
+                log("tela de toque: ${t.nome} (${t.dev}) max ${t.maxX}x${t.maxY}")
+                // -t: cada sinal vem com a hora certa (o ritmo dos toques não depende de quando o texto chega aqui)
+                val s = Adb.stream("getevent -lt ${t.dev}") ?: run { estado = "Não consegui ouvir os toques."; return@Thread }
+                stream = s
+                if (!abrirFF(app)) { estado = "Free Fire não instalado."; try { s.close() } catch (_: Throwable) {}; return@Thread }
+                ouvindoDesde = android.os.SystemClock.uptimeMillis()
                 estado = "gravando: crie a sala no FF e volte pro NOCRY quando o ID aparecer"; versao++
                 Comunidade.notifica(app, ID_NOTIF, "Gravando os toques", "Crie a sala no Free Fire. Quando o ID aparecer, volte pro NOCRY.", "sala")
-                val s = Adb.stream("getevent -l ${t.dev}") ?: run { estado = "Não consegui ouvir os toques."; return@Thread }
-                stream = s
-                val leitor = java.io.BufferedReader(java.io.InputStreamReader(s.openInputStream()))
-                while (gravando) {
-                    val l = leitor.readLine() ?: break
-                    when {
-                        l.contains("ABS_MT_POSITION_X") -> x = l.trim().split(Regex("\\s+")).last().toLongOrNull(16)?.toInt() ?: x
-                        l.contains("ABS_MT_POSITION_Y") -> y = l.trim().split(Regex("\\s+")).last().toLongOrNull(16)?.toInt() ?: y
-                        l.contains("BTN_TOUCH") && l.contains("DOWN") -> desceu = true
-                        l.contains("BTN_TOUCH") && l.contains("UP") && desceu -> {
-                            desceu = false
-                            if (x >= 0 && y >= 0) {
-                                val agora = System.currentTimeMillis()
-                                val (sx, sy) = converte(x, y, t, w, h, rot)
-                                novos.add(Passo(sx, sy, (agora - ultimo).coerceIn(300, 15_000), ""))
-                                ultimo = agora
-                                estado = "gravando: ${novos.size} toques"; versao++
-                            }
+
+                val re = Regex("""\[\s*(\d+)\.(\d+)\]\s+(\w+)\s+(\w+)\s+(\S+)""")
+                val fx = (t.maxX + 1).toFloat(); val fy = (t.maxY + 1).toFloat()
+                val novos = ArrayList<Passo>()
+                var slot = 0
+                var x = -1; var y = -1; var x0 = -1; var y0 = -1
+                var desceu = -1L; var fimAnterior = -1L
+                var sistema = 0
+                fun desce(tm: Long) { if (desceu < 0) { desceu = tm; x0 = -1; y0 = -1 } }
+                fun sobe(tm: Long) {
+                    if (desceu < 0) return
+                    if (x0 < 0) { x0 = x; y0 = y }
+                    if (x0 >= 0 && y0 >= 0 && x >= 0 && y >= 0) {
+                        val a1 = x0 / fx; val b1 = y0 / fy; val a2 = x / fx; val b2 = y / fy
+                        val dist = Math.hypot((a2 - a1).toDouble(), (b2 - b1).toDouble())
+                        val espera = if (fimAnterior < 0) 0L else (desceu - fimAnterior).coerceIn(250, 20_000)
+                        // arrastar que começa colado na borda é gesto do sistema (voltar, início): não entra
+                        val borda = minOf(a1, 1f - a1, b1, 1f - b1) < 0.035f
+                        when {
+                            dist < 0.025 -> novos.add(Passo(a1, b1, -1f, -1f, 0, espera, ""))
+                            borda -> sistema++
+                            else -> novos.add(Passo(a1, b1, a2, b2, (tm - desceu).coerceIn(80, 3000), espera, ""))
                         }
+                        fimAnterior = tm
+                        estado = "gravando: ${novos.size} passos"; versao++
+                    }
+                    desceu = -1L
+                }
+                val leitor = java.io.BufferedReader(java.io.InputStreamReader(s.openInputStream()))
+                while (true) {
+                    val l = try { leitor.readLine() } catch (_: Throwable) { null } ?: break
+                    val m = re.find(l) ?: continue
+                    linhas++
+                    if (amostra.size < 12 && !l.contains("SYN_REPORT")) amostra.add(l.trim())
+                    val tm = m.groupValues[1].toLong() * 1000 + m.groupValues[2].toLong() / 1000
+                    if (parandoEm > 0 && tm > parandoEm) continue     // já tinha voltado pro NOCRY
+                    val cod = m.groupValues[4]
+                    val txt = m.groupValues[5]
+                    val v = when (txt) { "DOWN" -> 1L; "UP" -> 0L; else -> txt.toLongOrNull(16) ?: continue }
+                    when (cod) {
+                        "ABS_MT_SLOT" -> slot = v.toInt()
+                        "ABS_MT_TRACKING_ID" -> if (slot == 0) { if (v == 0xffffffffL || v == -1L) sobe(tm) else desce(tm) }
+                        "BTN_TOUCH" -> if (v == 1L) desce(tm) else sobe(tm)
+                        "ABS_MT_POSITION_X", "ABS_X" -> if (slot == 0) x = v.toInt()
+                        "ABS_MT_POSITION_Y", "ABS_Y" -> if (slot == 0) y = v.toInt()
+                        "SYN_REPORT" -> if (desceu >= 0 && x0 < 0 && x >= 0 && y >= 0) { x0 = x; y0 = y }
                     }
                 }
-                try { s.close() } catch (_: Throwable) {}
-                // o último toque costuma ser o de voltar pro NOCRY (barra de navegação): o dono apaga na lista se for o caso
-                if (novos.isNotEmpty()) { salvar(novos); estado = "Gravei ${novos.size} toques. Confira a lista e marque onde digita a senha." }
-                else estado = "Nenhum toque gravado."
+                log("gravação: $linhas sinais, ${novos.size} passos, $sistema gestos do sistema ignorados")
+                if (linhas == 0) log("nenhum sinal chegou do getevent")
+                for (a in amostra) log("  $a")
+                when {
+                    novos.isNotEmpty() -> {
+                        salvar(novos)
+                        estado = "Gravei ${novos.size} passos. Confira a lista e marque onde digita a senha."
+                    }
+                    linhas == 0 -> estado = "O celular não mandou nenhum toque pro app. Tente de novo; se repetir, me mande a tela de Registros (aba sala)."
+                    else -> estado = "Chegaram $linhas sinais da tela, mas não achei nenhum toque. Me mande a tela de Registros (aba sala)."
+                }
             } catch (e: Throwable) {
                 estado = "Deu erro gravando: ${e.message ?: "?"}"
+                log("erro gravando: $e")
             } finally {
-                gravando = false; stream = null; versao++
+                gravando = false; stream = null; ouvindoDesde = 0L; versao++
             }
         }.also { it.isDaemon = true }.start()
     }
 
-    /** o dono voltou pro NOCRY: para de gravar */
+    /**
+     * o dono voltou pro NOCRY: termina de gravar. Antes de fechar, manda uns sinais vazios pra tela de toque:
+     * em alguns celulares o getevent só entrega o texto de pacote em pacote, e sem isso os últimos toques sumiam
+     */
     fun pararGravacao() {
-        if (!gravando) return
-        gravando = false
-        try { stream?.close() } catch (_: Throwable) {}
+        val desde = ouvindoDesde
+        if (!gravando || desde == 0L || parandoEm > 0) return
+        if (android.os.SystemClock.uptimeMillis() - desde < 3000) return   // o FF ainda estava abrindo
+        parandoEm = android.os.SystemClock.uptimeMillis()
+        estado = "terminando a gravação..."; versao++
+        val dev = devToque
+        Thread {
+            try { if (dev.isNotEmpty()) Adb.exec("for i in \$(seq 1 160); do sendevent $dev 0 0 0; done 2>/dev/null", 15000) } catch (_: Throwable) {}
+            try { Thread.sleep(2000) } catch (_: Throwable) {}
+            try { stream?.close() } catch (_: Throwable) {}
+        }.also { it.isDaemon = true }.start()
     }
 
     // ---------------------------------------------------------------- criar
@@ -169,11 +257,24 @@ object SalaBot {
                 if (!Adb.ensure(app)) { estado = "O ADB não está ligado. Ligue na Conexão primeiro."; return@Thread }
                 if (!abrirFF(app)) { estado = "Free Fire não instalado."; return@Thread }
                 Thread.sleep(esperaAbrir * 1000L)
+                val (w, h) = tamanho()
+                val rot = rotacao()
+                log("criar sala: tela ${w}x$h, giro $rot, ${l.size} passos")
                 for ((i, p) in l.withIndex()) {
                     if (!rodando) { estado = "Parado."; return@Thread }
-                    if (i > 0) Thread.sleep((p.espera * 12 / 10).coerceIn(700, 12_000))
-                    estado = "tocando ${i + 1} de ${l.size}"; versao++
-                    Adb.exec("input tap ${p.x} ${p.y}", 5000)
+                    if (i > 0) Thread.sleep((p.espera * 12 / 10).coerceIn(700, 15_000))
+                    estado = "passo ${i + 1} de ${l.size}"; versao++
+                    val (ax, ay) = ponto(p.x1, p.y1, w, h, rot)
+                    val r = if (p.arrasta) {
+                        val (bx, by) = ponto(p.x2, p.y2, w, h, rot)
+                        Adb.exec("input swipe $ax $ay $bx $by ${p.dur.coerceIn(80, 3000)}", 8000)
+                    } else Adb.exec("input tap $ax $ay", 5000)
+                    // Xiaomi/Poco/Redmi: sem "Depuração USB (configurações de segurança)" o Android não deixa tocar na tela
+                    if (r.out.contains("INJECT_EVENTS") || r.out.contains("SecurityException")) {
+                        estado = "O celular bloqueou os toques. Nas Opções do desenvolvedor, ligue \"Depuração USB (configurações de segurança)\" e tente de novo."
+                        log("input bloqueado: ${r.out.take(160)}")
+                        return@Thread
+                    }
                     val tx = if (p.texto == "{senha}") senha else p.texto
                     if (tx.isNotEmpty()) {
                         Thread.sleep(900)
@@ -196,6 +297,7 @@ object SalaBot {
                 estado = "Sala criada: ID ${j.optString("id")}" + if (senhaLida.isNotEmpty()) " · senha $senhaLida" else ""
             } catch (e: Throwable) {
                 estado = "Deu erro: ${e.message ?: "?"}"
+                log("erro criando: $e")
             } finally {
                 rodando = false; versao++
                 val r = res
@@ -276,9 +378,11 @@ class SalaScreen(a: MainActivity) : Screen(a) {
 
         if (ps.isNotEmpty()) {
             add(Ui.secao(c, "toques gravados (${ps.size})"), 22)
-            add(Ui.text(c, "Toque num passo pra marcar \"digitar a senha\" depois dele, ou pra apagar (o último costuma ser o de voltar pro NOCRY).", 10.5f, Ui.MUTED), 4)
+            add(Ui.text(c, "Toque num passo pra marcar \"digitar a senha\" depois dele, ou pra apagar um passo que sobrou.", 10.5f, Ui.MUTED), 4)
             val itens = ps.mapIndexed { i, p ->
-                Ui.item(c, "${i + 1}. toque em ${p.x}, ${p.y}", "espera ${p.espera / 1000.0} s" + if (p.texto.isNotEmpty()) " · depois digita a senha" else "", R.drawable.ic_check) { editar(i) }
+                val onde = "${(p.x1 * 100).toInt()}%, ${(p.y1 * 100).toInt()}%"
+                Ui.item(c, "${i + 1}. " + (if (p.arrasta) "arrasta de $onde" else "toque em $onde"),
+                    "espera ${"%.1f".format(p.espera / 1000.0)} s" + if (p.texto.isNotEmpty()) " · depois digita a senha" else "", R.drawable.ic_check) { editar(i) }
             }
             add(Ui.grupo(c, null, itens), 8)
         }
@@ -294,7 +398,7 @@ class SalaScreen(a: MainActivity) : Screen(a) {
         val l = SalaBot.passos().toMutableList()
         val p = l.getOrNull(i) ?: return
         Ui.dialogEscolha(act, "PASSO ${i + 1}", listOf(if (p.texto.isEmpty()) "Depois dele, digitar a senha" else "Não digitar nada", "Apagar esse passo")) { o ->
-            if (o == 0) l[i] = SalaBot.Passo(p.x, p.y, p.espera, if (p.texto.isEmpty()) "{senha}" else "")
+            if (o == 0) l[i] = p.comTexto(if (p.texto.isEmpty()) "{senha}" else "")
             else l.removeAt(i)
             SalaBot.salvar(l)
         }

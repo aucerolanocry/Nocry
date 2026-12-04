@@ -53,6 +53,8 @@ object Const {
         Nov("Sorteio ao vivo: entre com um toque e veja a roleta girar no app na hora do sorteio.", "nov_sorteio.mp4", "sorteio"),
         Nov("Compartilhar: poste o resumo da partida (em Partidas) ou a sua posição no rank como imagem."),
         Nov("Key perto de vencer: o início avisa e leva direto pra renovar."),
+        Nov("Otimização FULL com turbo opcional: resolução do FF menor (mais FPS e menos calor) e, no Xiaomi, destravar o limite de desempenho dos jogos.", "", "otm"),
+        Nov("App mais leve: o arquivo ficou bem menor e o início abre e desenha mais rápido."),
     )
     /** novidades do bot de fila (o bot é de todo mundo com key). Vazio = nada novo no bot nesta versão */
     val NOVIDADES_BOT = listOf(

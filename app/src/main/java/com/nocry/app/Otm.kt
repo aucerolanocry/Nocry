@@ -348,6 +348,18 @@ object Otm {
         else -> pk.removePrefix("com.")
     }
 
+    // ---------------- opções extras do FULL (o dono escolhe) ----------------
+    /** o que o "device_config game_overlay" pode ter (pra guardar e devolver sem perigo) */
+    private val RES_OK = Regex("[A-Za-z0-9=.,:_]{1,200}")
+
+    /** resolução do FF no FULL: 100 (normal), 90, 80 ou 70 % */
+    fun resolucaoFF(): Int = Prefs.lerNum("otm_res", 100L).toInt().let { if (it in listOf(70, 80, 90, 100)) it else 100 }
+    fun resolucaoFF(v: Int) = Prefs.gravaNum("otm_res", v.toLong())
+
+    /** Xiaomi: desligar o Joyose (o limitador de desempenho dos jogos) no FULL */
+    fun joyose(): Boolean = Prefs.lerNum("otm_joy", 0L) == 1L
+    fun joyose(v: Boolean) = Prefs.gravaNum("otm_joy", if (v) 1L else 0L)
+
     // ---------------- estado (o que cada app tinha ANTES) ----------------
     fun estado(): List<String> = lerLinhas("otm_estado")
 
@@ -388,6 +400,7 @@ object Otm {
                 "D" -> if ((p[1] == "ON" || p[1].all { it.isDigit() }) && !e.contains(l)) e.add(l)
                 "G" -> if (p.size == 3 && NOME_OK.matches(p[1]) && (p[2] == "standard" || p[2] == "performance" || p[2] == "battery") && !tem("G|${p[1]}|")) e.add(l)
                 "A" -> if (p.size >= 3 && p[1] in CHAVES_OK && !tem("A|${p[1]}|")) e.add(l)
+                "O" -> if (p.size == 3 && PKG_OK.matches(p[1]) && RES_OK.matches(p[2]) && !tem("O|${p[1]}|")) e.add(l)
             }
         }
         gravar("otm_estado", e)
@@ -474,6 +487,7 @@ object Otm {
             "LIB=\"" + libs.joinToString(" ") + "\"\n" +
             "GAMES=\"" + games.joinToString(" ") + "\"\n" +
             "ANIM=1\nREDE=1\nEXTRA=1\nPERF=$perf\nHZ=$hz\nFULL=${if (full) 1 else 0}\n" +
+            "RES=${resolucaoFF().takeIf { full && it < 100 }?.let { "0." + (it / 10) } ?: ""}\nJOY=${if (full && joyose()) 1 else 0}\n" +
             asset("otm_cfg.sh") + "\n" + asset("otm_aplica.sh")
 
         log(if (full) "OTIMIZANDO NO NÍVEL FULL..." else "OTIMIZANDO...")
@@ -568,7 +582,9 @@ object Otm {
         if (lines.any { it == "N|1" }) log("• WI-FI: BAIXA LATÊNCIA LIGADA")
         if (lines.any { it == "H|1" }) log("• WI-FI: ALTO DESEMPENHO LIGADO")
         if (cfgOk(out, "system.user_refresh_rate")) log("• XIAOMI: TAXA DA TELA FIXA NO MÁXIMO")
-        val xs = lines.filter { it.startsWith("X|") }
+        val xs = lines.filter { it.startsWith("X|") && it != "X|com.xiaomi.joyose" }
+        if (lines.any { it == "JOY|1" }) log("• XIAOMI: LIMITE DE DESEMPENHO DOS JOGOS (JOYOSE) DESLIGADO ATÉ DESATIVAR — o celular pode esquentar mais")
+        if (lines.any { it.startsWith("RS|") }) log("• FREE FIRE: RESOLUÇÃO EM ${resolucaoFF()}% (mais FPS e menos calor) — vale quando abrir o FF de novo")
         if (xs.isNotEmpty()) log("• XIAOMI: PROPAGANDA E COLETA DE DADOS DESLIGADAS (${xs.size})")
         else if (full && plano.sdk >= 29) log("• WI-FI: o celular não deixa ligar a baixa latência pelo ADB (normal na maioria)")
         if (full) {
@@ -632,6 +648,7 @@ object Otm {
         var local = 0
         var hiPerf = 0
         val xLiga = ArrayList<String>()
+        val oRes = ArrayList<String>()
         var dSaver = 0
         val dUids = ArrayList<String>()
         for (l in e) {
@@ -652,6 +669,7 @@ object Otm {
                 "Q" -> if (l == "Q|1") local = 1
                 "H" -> if (l == "H|1") hiPerf = 1
                 "X" -> if (p.size >= 2 && PKG_OK.matches(p[1])) xLiga.add(p[1])
+                "O" -> if (p.size >= 3 && PKG_OK.matches(p[1]) && RES_OK.matches(p[2])) oRes.add("${p[1]}#${p[2]}")
                 "D" -> if (p.size >= 2) { if (p[1] == "ON") dSaver = 1 else if (p[1].all { it.isDigit() }) dUids.add(p[1]) }
             }
         }
@@ -662,6 +680,7 @@ object Otm {
             "GAMES=\"" + gms.joinToString(" ") + "\"\n" +
             "FPERF=$fperf\nREDELAT=$redeLat\nLOCAL=$local\nHIPERF=$hiPerf\nXLIGA=\"" + xLiga.joinToString(" ") + "\"\n" +
             "DSAVER=$dSaver\nDUIDS=\"" + dUids.joinToString(" ") + "\"\n" +
+            "ORES=\"" + oRes.joinToString(" ") + "\"\n" +
             asset("otm_cfg.sh") + "\n" + asset("otm_desfaz.sh")
         log("DESFAZENDO...")
         desfazFull(log)
