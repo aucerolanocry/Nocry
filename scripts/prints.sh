@@ -43,7 +43,7 @@ shot() { # nome tela [aba] [demo]
   # o app ou o desenho caíram nessa tela? guarda o motivo (só quando aparece algo)
   if true; then
     adb logcat -d -b crash > "$OUT/crash_${nome}.txt" 2>/dev/null
-    adb logcat -d -b main -b system 2>/dev/null | grep -iE "FATAL|AndroidRuntime|libc  |DEBUG   |GL error|OpenGLRenderer.*(error|abort)|lowmemorykiller|Kill .*whatsapp|has died|ANR in|EGL_BAD|out of memory" | tail -80 >> "$OUT/crash_${nome}.txt"
+    adb logcat -d -b main -b system 2>/dev/null | grep -iE "FATAL|AndroidRuntime|libc  |DEBUG   |GL error|OpenGLRenderer.*(error|abort)|lowmemorykiller|Kill .*whatsapp|has died|ANR in|EGL_BAD|out of memory|NocryErro" | tail -150 >> "$OUT/crash_${nome}.txt"
     [ -s "$OUT/crash_${nome}.txt" ] || rm -f "$OUT/crash_${nome}.txt"
     adb logcat -c 2>/dev/null
   fi
