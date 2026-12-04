@@ -40,11 +40,19 @@ abstract class Screen(val act: MainActivity) {
         root.setPadding(p, if (semBarra) Ui.dp(act, 14) else Ui.dp(act, 6), p, Ui.dp(act, 28))
         sv.addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         ultimo = key()
-        render()
+        desenhar()
         return sv
     }
 
     abstract fun render()
+
+    /** monta a tela; no build de prévia mede quanto tempo levou (o teste de estresse junta isso por tela) */
+    private fun desenhar() {
+        if (!BuildConfig.PREVIEW) { render(); return }
+        val t0 = android.os.SystemClock.elapsedRealtimeNanos()
+        render()
+        android.util.Log.i("NocryTempo", "${javaClass.simpleName} ${(android.os.SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000}")
+    }
 
     /** onde a tela estava rolada (pra voltar no mesmo ponto quando o visual muda) */
     fun rolagemY(): Int = rolagem?.scrollY ?: 0
@@ -66,8 +74,13 @@ abstract class Screen(val act: MainActivity) {
     open fun key(): String = ""
 
     fun tick() {
+        val t0 = if (BuildConfig.PREVIEW) android.os.SystemClock.elapsedRealtimeNanos() else 0L
         val k = key()
-        if (k != ultimo) { ultimo = k; render() } else leve()
+        if (BuildConfig.PREVIEW) {
+            val ms = (android.os.SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000
+            if (ms >= 4) android.util.Log.i("NocryKey", "${javaClass.simpleName} $ms")
+        }
+        if (k != ultimo) { ultimo = k; desenhar() } else leve()
     }
 
     /**
@@ -76,7 +89,7 @@ abstract class Screen(val act: MainActivity) {
      */
     open fun leve() {}
 
-    fun redesenha() { ultimo = key(); render() }
+    fun redesenha() { ultimo = key(); desenhar() }
 
     /** chamado ao voltar pra esta tela */
     open fun aoMostrar() { redesenha() }

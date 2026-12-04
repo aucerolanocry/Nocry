@@ -16,9 +16,18 @@ adb logcat -c
 abrir() { adb shell am start -n $PKG/$ACT --es tela "$1" --ei aba "${2:-0}" --ez demo "${3:-false}" >/dev/null 2>&1; sleep "${4:-2}"; }
 INI=$(date +%s)
 
+echo "0) tempo pra abrir o app do zero (3 vezes)"
+ABRIR=""
+for i in 1 2 3; do
+  adb shell am force-stop $PKG; sleep 2
+  ABRIR="$ABRIR $(adb shell am start -W -n $PKG/$ACT 2>/dev/null | grep -E 'TotalTime' | grep -o '[0-9]*')"
+  sleep 4
+done
+
+TELAS_TODAS="home conexao bypass recursos comp vol carga mc ajustes testar otm otmver otmproteger otmmais estudio organizar estilos log sobre ajuda caderno partidas eventos amigos rank retro guia historico ia conta loja revenda galeria sorteio sala"
 echo "1) troca de telas"
 for volta in 1 2 3; do
-  for t in home conexao bypass recursos comp vol carga mc ajustes otm estudio organizar log sobre; do abrir $t 0 false 1.2; done
+  for t in $TELAS_TODAS; do abrir $t 0 false 1.2; done
   abrir bot 0 true 3; abrir bot 1 true 2; abrir bot 2 true 2
 done
 
@@ -31,6 +40,26 @@ abrir bot 0 true 5
 W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); X=$(( ${W%x*} / 2 )); A=${W#*x}
 for i in $(seq 1 30); do adb shell input swipe $X $((A*70/100)) $X $((A*35/100)) 250; sleep 1; adb shell input swipe $X $((A*35/100)) $X $((A*70/100)) 250; sleep 1; done
 FRAMES_BOT=$(adb shell dumpsys gfxinfo $PKG | grep -E "Total frames|Janky frames|50th|90th|99th" )
+
+echo "3b) quadros de cada tela (abre, rola pra baixo e pra cima)"
+W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); X=$(( ${W%x*} / 2 )); A=${W#*x}
+: > "$OUT/.quadros.txt"
+for t in $TELAS_TODAS; do
+  abrir $t 0 false 2.5
+  adb shell dumpsys gfxinfo $PKG reset >/dev/null 2>&1
+  for i in 1 2; do adb shell input swipe $X $((A*75/100)) $X $((A*30/100)) 300; sleep 0.8; done
+  for i in 1 2; do adb shell input swipe $X $((A*30/100)) $X $((A*75/100)) 300; sleep 0.8; done
+  G=$(adb shell dumpsys gfxinfo $PKG)
+  echo "$t | $(echo "$G" | grep -m1 'Total frames' | grep -o '[0-9]*') quadros | travados $(echo "$G" | grep -m1 'Janky frames:' | sed 's/.*: //') | 90% $(echo "$G" | grep -m1 '90th' | sed 's/.*: //') | 99% $(echo "$G" | grep -m1 '99th' | sed 's/.*: //')" >> "$OUT/.quadros.txt"
+done
+adb shell dumpsys meminfo $PKG | grep -E "TOTAL PSS|TOTAL:" | head -2 > "$OUT/.mem_telas.txt"
+
+echo "3c) segundo plano por 90 s (CPU e o que fica acordado)"
+abrir home 0 false 3
+adb shell input keyevent KEYCODE_HOME; sleep 5
+CPU_BG=$(adb shell top -b -n 6 -d 15 2>/dev/null | grep -E "com\.whatsapp\.web" | awk '{print $9}' | tr '\n' ' ')
+WAKE=$(adb shell dumpsys power | grep -iE "wake_lock|WakeLock" | grep -i "whatsapp\|nocry" | head -10)
+ALARMES=$(adb shell dumpsys alarm | grep -A2 "com.whatsapp.web" | grep -E "when|type|tag" | head -20)
 
 echo "4) toques aleatórios"
 adb shell dumpsys gfxinfo $PKG reset >/dev/null 2>&1
@@ -89,6 +118,35 @@ PY
   echo "== MEMÓRIA =="
   adb shell dumpsys meminfo $PKG | head -45
   echo
+  echo "== ABRIR O APP DO ZERO (ms, 3 vezes) =="
+  echo "$ABRIR"
+  echo
+  echo "== TEMPO PRA MONTAR CADA TELA (ms, no build de prévia) · vezes · média · pior =="
+  python3 - "$OUT/logcat_tudo.txt" <<'PY'
+import sys, re, collections
+t = collections.defaultdict(list); k = collections.defaultdict(list)
+for l in open(sys.argv[1], errors='replace'):
+    m = re.search(r'NocryTempo\(\s*\d+\): (\S+) (\d+)', l)
+    if m: t[m.group(1)].append(int(m.group(2)))
+    m = re.search(r'NocryKey\(\s*\d+\): (\S+) (\d+)', l)
+    if m: k[m.group(1)].append(int(m.group(2)))
+for n, v in sorted(t.items(), key=lambda x: -max(x[1])):
+    print(f"{n:28s} {len(v):4d}x  média {sum(v)/len(v):6.1f}  pior {max(v):5d}")
+print()
+print("chave (conferência a cada 1,2 s) que levou 4 ms ou mais:")
+for n, v in sorted(k.items(), key=lambda x: -max(x[1])):
+    print(f"{n:28s} {len(v):4d}x  média {sum(v)/len(v):6.1f}  pior {max(v):5d}")
+PY
+  echo
+  echo "== QUADROS DE CADA TELA (rolando) =="
+  cat "$OUT/.quadros.txt"
+  echo "memória depois de abrir todas: $(cat "$OUT/.mem_telas.txt" | tr '\n' ' ')"
+  echo
+  echo "== SEGUNDO PLANO (90 s) =="
+  echo "CPU % (6 leituras): $CPU_BG"
+  echo "acordado (wakelock):"; echo "$WAKE"
+  echo "alarmes do app:"; echo "$ALARMES"
+  echo
   echo "== QUADROS (bot rolando o chat) =="
   echo "$FRAMES_BOT"
   echo
@@ -98,5 +156,5 @@ PY
   echo "== MONKEY (fim) =="
   tail -n 30 "$OUT/monkey.txt"
 } > "$R" 2>&1
-rm -f "$OUT/logcat_tudo.txt" "$OUT/.antes.txt"
+rm -f "$OUT/logcat_tudo.txt" "$OUT/.antes.txt" "$OUT/.quadros.txt" "$OUT/.mem_telas.txt"
 echo "relatorio em $R"
