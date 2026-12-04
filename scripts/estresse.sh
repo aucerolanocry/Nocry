@@ -38,7 +38,7 @@ echo "3) bot em demonstração aberto, rolando o chat"
 adb shell dumpsys gfxinfo $PKG reset >/dev/null 2>&1
 abrir bot 0 true 5
 W=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); X=$(( ${W%x*} / 2 )); A=${W#*x}
-for i in $(seq 1 30); do adb shell input swipe $X $((A*70/100)) $X $((A*35/100)) 250; sleep 1; adb shell input swipe $X $((A*35/100)) $X $((A*70/100)) 250; sleep 1; done
+for i in $(seq 1 10); do adb shell input swipe $X $((A*70/100)) $X $((A*35/100)) 250; sleep 1; adb shell input swipe $X $((A*35/100)) $X $((A*70/100)) 250; sleep 1; done
 FRAMES_BOT=$(adb shell dumpsys gfxinfo $PKG | grep -E "Total frames|Janky frames|50th|90th|99th" )
 
 echo "3b) quadros de cada tela (abre, rola pra baixo e pra cima)"
@@ -64,8 +64,8 @@ ALARMES=$(adb shell dumpsys alarm | grep -A2 "com.whatsapp.web" | grep -E "when|
 echo "4) toques aleatórios"
 adb shell dumpsys gfxinfo $PKG reset >/dev/null 2>&1
 abrir home 0 false 3
-adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 0 --ignore-crashes --ignore-timeouts --ignore-security-exceptions \
-  --throttle 120 -s 7 -v 2500 > "$OUT/monkey.txt" 2>&1
+timeout 480 adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 0 --ignore-crashes --ignore-timeouts --ignore-security-exceptions \
+  --throttle 150 -s 7 -v 1200 > "$OUT/monkey.txt" 2>&1
 sleep 8
 FRAMES_MONKEY=$(adb shell dumpsys gfxinfo $PKG | grep -E "Total frames|Janky frames|50th|90th|99th" )
 

@@ -76,6 +76,7 @@ class GuiaScreen(a: MainActivity) : Screen(a) {
 
     /** 0 boas-vindas · 1 opções do desenvolvedor · 2 depuração sem fio · 3 parear · 4 liberar o app · 5 pronto */
     private val abriu = System.currentTimeMillis()
+    private val proximoPasso = Runnable { if (root.isAttachedToWindow && act.atual() === this) redesenha() }
 
     private fun passo(): Int {
         // prévia (vídeo das novidades): passa sozinho por todos os passos, um a cada 4 s
@@ -96,8 +97,9 @@ class GuiaScreen(a: MainActivity) : Screen(a) {
         limpa()
         val c = act
         val p = passo()
-        // prévia: troca de passo sozinha (pro vídeo das novidades)
-        if (BuildConfig.PREVIEW) root.postDelayed({ if (root.isAttachedToWindow && act.atual() === this) redesenha() }, 4000)
+        // prévia: troca de passo sozinha (pro vídeo das novidades). Um agendamento só: antes cada desenho
+        // marcava mais um e eles iam se somando até travar o app no teste de estresse
+        if (BuildConfig.PREVIEW) { root.removeCallbacks(proximoPasso); root.postDelayed(proximoPasso, 4000) }
         // passo novo: vibra de leve (a pessoa voltou das configurações e já deu certo)
         if (ultimoPasso in 0 until p) try { root.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) } catch (_: Throwable) {}
         ultimoPasso = p

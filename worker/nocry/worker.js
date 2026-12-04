@@ -120,10 +120,24 @@ async function revogacaoGeral(env) {
 }
 
 // key de dono trocada pelo app: sha256 dela no banco (vazio = vale a do secret OWNER_KEY)
+// configurações globais (manutenção, hora marcada, aviso, key do dono): o ping de cada app lia isso 4 vezes
+// por minuto. Agora é 1 leitura a cada 10 s por instância do servidor; quem muda limpa na hora (metaLimpa).
+let META = null, META_T = 0;
+async function metaTudo(env) {
+  const now = Date.now();
+  if (META && now - META_T < 10000) return META;
+  const m = {};
+  const rows = (await env.DB.prepare("SELECT k, v FROM meta WHERE k IN ('manutencao', 'manut_em', 'aviso', 'owner_key_hash')").all()).results;
+  for (const r of rows) m[r.k] = r.v;
+  META = m; META_T = now;
+  return m;
+}
+function metaLimpa() { META = null; GLOB = null; }
+
 async function donoTrocado(env) {
   try {
-    const r = await env.DB.prepare("SELECT v FROM meta WHERE k = 'owner_key_hash'").first();
-    return r && r.v ? String(r.v) : "";
+    const v = (await metaTudo(env)).owner_key_hash;
+    return v ? String(v) : "";
   } catch (e) {
     return "";
   }
@@ -142,15 +156,16 @@ async function ehDono(env, key) {
 // modo manutenção: o dono liga/desliga pelo painel. Quando ligado, todos menos o dono ficam travados.
 async function emManutencao(env) {
   try {
-    const r = await env.DB.prepare("SELECT v FROM meta WHERE k = 'manutencao'").first();
-    if (r && String(r.v) === "1") return true;
+    const m = await metaTudo(env);
+    if (String(m.manutencao) === "1") return true;
     // manutenção marcada: quando chega a hora, liga sozinha
-    const em = await manutMarcada(env);
+    const em = Number(m.manut_em) || 0;
     if (em && Date.now() >= em) {
       await env.DB.batch([
         env.DB.prepare("INSERT OR REPLACE INTO meta (k, v) VALUES ('manutencao', '1')"),
         env.DB.prepare("DELETE FROM meta WHERE k = 'manut_em'")
       ]);
+      metaLimpa();
       return true;
     }
     return false;
@@ -162,8 +177,7 @@ async function emManutencao(env) {
 /** hora marcada pra manutenção (ms), ou 0 */
 async function manutMarcada(env) {
   try {
-    const r = await env.DB.prepare("SELECT v FROM meta WHERE k = 'manut_em'").first();
-    return r ? Number(r.v) || 0 : 0;
+    return Number((await metaTudo(env)).manut_em) || 0;
   } catch (e) {
     return 0;
   }
@@ -172,9 +186,9 @@ async function manutMarcada(env) {
 // aviso do dono: aparece numa faixa no início do app de todo mundo
 async function avisoAtual(env) {
   try {
-    const r = await env.DB.prepare("SELECT v FROM meta WHERE k = 'aviso'").first();
-    if (!r) return null;
-    const a = JSON.parse(r.v);
+    const v = (await metaTudo(env)).aviso;
+    if (!v) return null;
+    const a = JSON.parse(v);
     return a && a.texto ? { id: a.id, texto: a.texto } : null;
   } catch (e) {
     return null;
@@ -514,13 +528,23 @@ async function pingRoute(req, env, ip, country) {
   // extras (versões novas do app): aviso do dono, resposta da staff, eventos novos e "bora jogar?" dos amigos
   try {
     resp.aviso = await avisoAtual(env);
-    const sup = await env.DB.prepare("SELECT COUNT(*) n FROM msgs WHERE key = ? AND dev = ? AND de = 'staff' AND lida = 0").bind(rec.key, dev).first();
-    resp.sup = sup ? sup.n : 0;
-    resp.vip_ate = await vipAte(env, rec.key);
-    try { const so = await sorteioAgora(env, rec.key, now); if (so) resp.sorteio = so; } catch (e) {}
-    const ev = await env.DB.prepare("SELECT MAX(id) m FROM eventos").first();
-    resp.evmax = ev && ev.m ? ev.m : 0;
-    const pf = await env.DB.prepare("SELECT codigo FROM perfis WHERE key = ? AND dev = ? AND ligado = 1").bind(rec.key, dev).first();
+    const g = await globaisPing(env, now);
+    resp.evmax = g.evmax;
+    // tudo que é da pessoa numa leitura só (antes eram 4 idas ao banco)
+    const u = await env.DB.prepare(
+      "SELECT (SELECT COUNT(*) FROM msgs WHERE key = ?1 AND dev = ?2 AND de = 'staff' AND lida = 0) AS sup, " +
+      "(SELECT ate FROM vip WHERE key = ?1) AS vip, " +
+      "(SELECT codigo FROM perfis WHERE key = ?1 AND dev = ?2 AND ligado = 1) AS pf, " +
+      "(SELECT 1 FROM sorteio_part WHERE sid = ?3 AND key = ?1) AS eu"
+    ).bind(rec.key, dev, g.sorteio ? g.sorteio.id : 0).first();
+    resp.sup = u ? u.sup : 0;
+    resp.vip_ate = u && u.vip ? u.vip : 0;
+    if (g.sorteio) {
+      const so = g.sorteio;
+      resp.sorteio = { id: so.id, premio: so.premio, dias: so.dias, fim: so.fim, status: so.status, girado_em: so.girado_em || 0, vencedor: so.vencedor || "",
+        ganhei: !!(so.venc_key && so.venc_key === rec.key), n: so.n, eu: !!(u && u.eu) };
+    }
+    const pf = u && u.pf ? { codigo: u.pf } : null;
     if (pf) {
       const ativ = clean(b.ativ, 20);
       await env.DB.prepare("UPDATE perfis SET visto = ?, ativ = ? WHERE key = ? AND dev = ?").bind(now, ativ, rec.key, dev).run();
@@ -1124,6 +1148,7 @@ async function apiRoute(req, env, ip, op) {
     const texto = clean(b.texto, 300).trim();
     if (b.apagar || !texto) await env.DB.prepare("DELETE FROM meta WHERE k = 'aviso'").run();
     else await env.DB.prepare("INSERT OR REPLACE INTO meta (k, v) VALUES ('aviso', ?)").bind(JSON.stringify({ id: now, texto: texto })).run();
+    metaLimpa();
     await addLog(env, now, "OWNER", "", ip, 1, b.apagar || !texto ? "aviso_off" : "aviso_on");
     return json({ ok: true, aviso: await avisoAtual(env) });
   }
@@ -1228,6 +1253,7 @@ async function apiRoute(req, env, ip, op) {
       else await env.DB.prepare("DELETE FROM meta WHERE k = 'manut_em'").run();
       await addLog(env, now, "OWNER", "", ip, 1, min > 0 ? "manutencao_marcada" : "manutencao_desmarcada");
     }
+    metaLimpa();
     return json({ ok: true, manutencao: await emManutencao(env), manut_em: await manutMarcada(env) });
   }
 
@@ -1251,6 +1277,7 @@ async function apiRoute(req, env, ip, op) {
       env.DB.prepare("INSERT OR REPLACE INTO meta (k, v) VALUES ('owner_key_hash', ?)").bind(await sha256hex(nova)),
       env.DB.prepare("INSERT OR REPLACE INTO meta (k, v) VALUES ('troca_dono_usada', ?)").bind(String(now)),
     ]);
+    metaLimpa();
     await addLog(env, now, "OWNER", "", ip, 1, "owner_key_trocada");
     return json({ ok: true });
   }
@@ -1587,7 +1614,8 @@ async function garanteConta(env) {
   if (contaOk) return;
   await env.DB.batch([
     env.DB.prepare("CREATE TABLE IF NOT EXISTS conta (key TEXT PRIMARY KEY, pid TEXT, moedas INTEGER NOT NULL DEFAULT 0, xp INTEGER NOT NULL DEFAULT 0, moldura TEXT NOT NULL DEFAULT '', molduras TEXT NOT NULL DEFAULT '[]', foto TEXT, foto_t INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL DEFAULT 0)"),
-    env.DB.prepare("CREATE TABLE IF NOT EXISTS conta_premio (key TEXT NOT NULL, id TEXT NOT NULL, moedas INTEGER NOT NULL, t INTEGER NOT NULL, PRIMARY KEY (key, id))")
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS conta_premio (key TEXT NOT NULL, id TEXT NOT NULL, moedas INTEGER NOT NULL, t INTEGER NOT NULL, PRIMARY KEY (key, id))"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS conta_pid ON conta (pid)")
   ]);
   contaOk = true;
 }
@@ -2002,6 +2030,29 @@ async function galeriaRoute(env, a, b, op, key, now) {
 // ---------------------------------------------------------------- sorteio ao vivo
 // O dono (ou a staff) cria um sorteio com prêmio e hora; quem tem key entra pelo app; na hora a roleta gira
 // no app de todo mundo ao mesmo tempo e mostra quem ganhou. Se o prêmio for dias de key, entram sozinhos.
+/** o que é igual pra todo mundo no ping (último evento e o sorteio do momento): lido no máximo a cada 10 s */
+let GLOB = null, GLOB_T = 0;
+async function globaisPing(env, now) {
+  if (GLOB && now - GLOB_T < 10000) return GLOB;
+  const ev = await env.DB.prepare("SELECT MAX(id) m FROM eventos").first();
+  let so = null;
+  try {
+    so = await env.DB.prepare(
+      "SELECT s.id, s.premio, s.dias, s.fim, s.status, s.girado_em, s.vencedor, s.venc_key, s.por, (SELECT COUNT(*) FROM sorteio_part p WHERE p.sid = s.id) AS n " +
+      "FROM sorteio s WHERE s.status = 'aberto' OR (s.status = 'girado' AND s.girado_em > ?) ORDER BY s.id DESC LIMIT 1"
+    ).bind(now - 20 * 60000).first();
+    if (so && so.status === "aberto" && so.fim <= now) {      // passou da hora: gira sozinho e lê de novo
+      await girarSorteio(env, so.id, so.por || "auto", now);
+      so = await env.DB.prepare(
+        "SELECT s.id, s.premio, s.dias, s.fim, s.status, s.girado_em, s.vencedor, s.venc_key, s.por, (SELECT COUNT(*) FROM sorteio_part p WHERE p.sid = s.id) AS n FROM sorteio s WHERE s.id = ? AND s.status != 'cancelado'"
+      ).bind(so.id).first();
+    }
+  } catch (e) { so = null; }
+  GLOB = { evmax: ev && ev.m ? ev.m : 0, sorteio: so || null };
+  GLOB_T = now;
+  return GLOB;
+}
+
 async function sorteioAgora(env, key, now) {
   const s = await env.DB.prepare(
     "SELECT s.*, (SELECT COUNT(*) FROM sorteio_part p WHERE p.sid = s.id) AS n, (SELECT 1 FROM sorteio_part p WHERE p.sid = s.id AND p.key = ?) AS eu " +
@@ -2019,6 +2070,7 @@ async function girarSorteio(env, id, por, now) {
   const parts = (await env.DB.prepare("SELECT key, dev, apelido FROM sorteio_part WHERE sid = ?").bind(id).all()).results;
   if (!parts.length) {
     await env.DB.prepare("UPDATE sorteio SET status = 'cancelado', girado_em = ? WHERE id = ? AND status = 'aberto'").bind(now, id).run();
+    GLOB = null;
     return { ok: false, reason: "ninguem" };
   }
   const rnd = new Uint32Array(1); crypto.getRandomValues(rnd);
@@ -2026,6 +2078,7 @@ async function girarSorteio(env, id, por, now) {
   const r = await env.DB.prepare("UPDATE sorteio SET status = 'girado', girado_em = ?, vencedor = ?, venc_key = ?, por = ? WHERE id = ? AND status = 'aberto'")
     .bind(now, v.apelido, v.key, por, id).run();
   if (!r.meta || !r.meta.changes) return { ok: false, reason: "ja_girou" };
+  GLOB = null;
   const s = await env.DB.prepare("SELECT premio, dias FROM sorteio WHERE id = ?").bind(id).first();
   if (s && s.dias > 0) {
     const k = await env.DB.prepare("SELECT exp FROM keys WHERE key = ?").bind(v.key).first();
@@ -2044,6 +2097,7 @@ async function sorteioAcao(env, por, b, acao, now) {
     if (!premio) return { ok: false, reason: "premio" };
     const min = clamp(toInt(b.minutos, 10), 1, 7 * 24 * 60);
     await env.DB.prepare("INSERT INTO sorteio (t, premio, dias, fim, por) VALUES (?, ?, ?, ?, ?)").bind(now, premio, clamp(toInt(b.dias, 0), 0, 365), now + min * 60000, por).run();
+    GLOB = null;
     return { ok: true };
   }
   const s = await env.DB.prepare("SELECT * FROM sorteio WHERE status = 'aberto' ORDER BY id DESC LIMIT 1").first();
@@ -2051,6 +2105,7 @@ async function sorteioAcao(env, por, b, acao, now) {
   if (acao === "cancelar") {
     if (!s) return { ok: false, reason: "nenhum" };
     await env.DB.prepare("UPDATE sorteio SET status = 'cancelado', girado_em = ? WHERE id = ?").bind(now, s.id).run();
+    GLOB = null;
     return { ok: true };
   }
   if (acao === "ver") {

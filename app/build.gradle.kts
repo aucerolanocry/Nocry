@@ -84,7 +84,8 @@ android {
 
     packaging {
         jniLibs { useLegacyPackaging = true }
-        resources { excludes += listOf("META-INF/*.version", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*") }
+        // org/bouncycastle/pqc: tabelas de criptografia pós-quântica (1,2 MB) que o pareamento do ADB nunca usa
+        resources { excludes += listOf("META-INF/*.version", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "org/bouncycastle/pqc/**", "DebugProbesKt.bin") }
     }
 
     lint {
