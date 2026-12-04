@@ -81,10 +81,24 @@ object Bg {
         }
     }
 
-    fun <T> run(work: () -> T, done: (T) -> Unit) {
+    /**
+     * roda [work] fora da tela e entrega o resultado em [done] na tela. Sempre chama [done] uma vez:
+     * se [work] der erro, entrega null (as telas mostram "sem internet, tentar de novo" em vez de ficar
+     * carregando pra sempre). Com [prazoMs], se demorar mais que isso (internet travada), entrega null na hora
+     * e ignora o resultado que chegar depois.
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun <T> run(work: () -> T, prazoMs: Long = 0, done: (T) -> Unit) {
+        val feito = java.util.concurrent.atomic.AtomicBoolean(false)
+        if (prazoMs > 0) later(prazoMs) {
+            if (feito.compareAndSet(false, true)) {
+                NLog.add("demora", "passou de ${prazoMs / 1000}s")
+                try { done(null as T) } catch (t: Throwable) { NLog.add("erro-ui", t.toString()) }
+            }
+        }
         io {
-            val r = work()
-            ui { done(r) }
+            val r: T = try { work() } catch (t: Throwable) { NLog.add("erro", t.toString()); null as T }
+            ui { if (feito.compareAndSet(false, true)) done(r) }
         }
     }
 

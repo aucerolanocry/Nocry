@@ -26,7 +26,7 @@ class GaleriaScreen(a: MainActivity) : Screen(a) {
         if (carregando) return
         carregando = true; erro = false; v++
         val app = act.applicationContext
-        Bg.run({ if (BuildConfig.PREVIEW) demo() else Comunidade.x(app, "gl_lista", JSONObject().put("ordem", ordem)) }) { j ->
+        Bg.run({ if (BuildConfig.PREVIEW) demo() else Comunidade.x(app, "gl_lista", JSONObject().put("ordem", ordem)) }, 20_000) { j ->
             carregando = false
             if (j != null && j.optBoolean("ok")) { lista = j.optJSONArray("lista"); staff = j.optBoolean("staff") } else erro = true
             v++; redesenha()

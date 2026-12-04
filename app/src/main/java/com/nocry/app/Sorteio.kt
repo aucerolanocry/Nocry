@@ -158,7 +158,7 @@ class SorteioScreen(a: MainActivity, girar: Boolean = false) : Screen(a) {
         if (carregando) return
         carregando = true
         val app = act.applicationContext
-        Bg.run({ if (BuildConfig.PREVIEW) demo() else Comunidade.x(app, "sr_ver") }) { j -> carregando = false; dados = j; v++; redesenha() }
+        Bg.run({ if (BuildConfig.PREVIEW) demo() else Comunidade.x(app, "sr_ver") }, 20_000) { j -> carregando = false; dados = j; v++; redesenha() }
     }
 
     private fun demo() = JSONObject().put("ok", true).put("staff", true)
@@ -237,7 +237,7 @@ class SorteioScreen(a: MainActivity, girar: Boolean = false) : Screen(a) {
     private fun dadosGirar() {
         val app = act.applicationContext
         carregando = true
-        Bg.run({ Comunidade.x(app, "sr_ver") }) { j -> carregando = false; dados = j; animar = true; girou = false; parou = false; v++; redesenha() }
+        Bg.run({ Comunidade.x(app, "sr_ver") }, 20_000) { j -> carregando = false; dados = j; animar = true; girou = false; parou = false; v++; redesenha() }
     }
 
     private fun criarSorteio() {

@@ -113,7 +113,7 @@ class LojaScreen(a: MainActivity) : Screen(a) {
         if (carregando) return
         carregando = true; erro = false
         val app = act.applicationContext
-        Bg.run({ Loja.carregar(app) }) { j -> carregando = false; erro = j == null; redesenha() }
+        Bg.run({ Loja.carregar(app) }, 20_000) { j -> carregando = false; erro = j == null; redesenha() }
     }
 
     override fun render() {
@@ -239,7 +239,7 @@ class RevendaScreen(a: MainActivity) : Screen(a) {
         if (carregando) return
         carregando = true
         val app = act.applicationContext
-        Bg.run({ if (BuildConfig.PREVIEW) demo() else Comunidade.x(app, "rv_ver") }) { j -> carregando = false; d = j; v++; redesenha() }
+        Bg.run({ if (BuildConfig.PREVIEW) demo() else Comunidade.x(app, "rv_ver") }, 20_000) { j -> carregando = false; d = j; v++; redesenha() }
     }
 
     private fun demo() = JSONObject().put("ok", true).put("nome", "Loja do Zé").put("creditos", 12).put("vendidas", 8)

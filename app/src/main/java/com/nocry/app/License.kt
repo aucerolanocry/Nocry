@@ -227,8 +227,8 @@ object License {
         return try {
             val cx = URL(base + caminho).openConnection() as HttpURLConnection
             cx.requestMethod = "POST"
-            cx.connectTimeout = 10000
-            cx.readTimeout = 12000
+            cx.connectTimeout = 8000
+            cx.readTimeout = 10000
             cx.doOutput = true
             cx.setRequestProperty("Content-Type", "application/json")
             cx.outputStream.use { it.write(corpo.toString().toByteArray(Charsets.UTF_8)) }
@@ -250,8 +250,8 @@ object License {
         return try {
             val cx = URL("$base/api/owner_key").openConnection() as HttpURLConnection
             cx.requestMethod = "POST"
-            cx.connectTimeout = 10000
-            cx.readTimeout = 12000
+            cx.connectTimeout = 8000
+            cx.readTimeout = 10000
             cx.doOutput = true
             cx.setRequestProperty("Content-Type", "application/json")
             cx.setRequestProperty("X-Key", atual)

@@ -41,7 +41,7 @@ class HistoricoScreen(a: MainActivity) : Screen(a) {
                     Versao(o.optString("tag_name"), data, o.optString("body").trim(), teste)
                 }.sortedByDescending { v -> v.tag.removePrefix("v").split('.').map { it.toIntOrNull() ?: 0 }.fold(0L) { acc, n -> acc * 1000 + n } }
             } catch (_: Throwable) { null }
-        }) { l ->
+        }, 25_000) { l ->
             buscando = false
             if (l == null) erro = true else lista = l
             redesenha()

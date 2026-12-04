@@ -234,6 +234,7 @@ object Partida {
     @Volatile private var ffNaFrente = false
 
     private fun ehFf(p: String) = p.startsWith("com.dts.freefire")
+    fun pacoteAtual(): String = pacote
 
     /** cada troca de janela (a acessibilidade avisa): só olha se é o Free Fire ou não. Nada é guardado */
     fun janela(pkg: String?) {
@@ -241,9 +242,10 @@ object Partida {
         if (ehFf(p)) {
             ffNaFrente = true
             main.removeCallbacks(confereSaida)
-            if (!jogando) comeca(p)
+            if (!jogando) comeca(p) else BarraJogo.mostra(p)
         } else if (p !in ignorar && !p.contains("inputmethod") && !p.contains("keyboard")) {
             ffNaFrente = false
+            BarraJogo.oculta()
             // espera um pouco: notificação, teclado e janelinhas também trocam a janela
             if (jogando) { main.removeCallbacks(confereSaida); main.postDelayed(confereSaida, 8_000) }
         }
@@ -284,6 +286,8 @@ object Partida {
         mede()
         main.removeCallbacks(amostra)
         main.postDelayed(amostra, 30_000)
+        BarraJogo.inicia()
+        BarraJogo.mostra(p)
         NLog.add("partida", "Free Fire abriu")
         Comunidade.versao++
     }
@@ -293,6 +297,7 @@ object Partida {
         mede()
         jogando = false
         main.removeCallbacks(amostra)
+        BarraJogo.oculta()
         val dur = System.currentTimeMillis() - inicio
         NLog.add("partida", "Free Fire fechou (" + (dur / 60000) + " min)")
         Comunidade.versao++
@@ -302,6 +307,11 @@ object Partida {
             .put("t", inicio).put("dur", dur).put("ff", if (pacote.endsWith("max")) "max" else "normal")
             .put("b0", batIni).put("b1", batMin).put("temp", tempMax.toDouble())
             .put("memBaixa", memBaixa).put("memMb", if (memMin == Long.MAX_VALUE) -1L else memMin / (1024 * 1024))
+        // FPS e ping medidos pela barra no jogo (só quando ela estava ligada)
+        BarraJogo.resumo().let { r ->
+            if (r[0] >= 0) o.put("fps", r[0]).put("fpsMin", r[1])
+            if (r[2] >= 0) o.put("ping", r[2]).put("pingMax", r[3])
+        }
         // retrospectiva do ano: a lista guarda só as últimas 30, então conta à parte
         try { Retro.semeia(); Retro.contaPartida(inicio, dur) } catch (_: Throwable) {}
         val lista = lista()
@@ -323,6 +333,8 @@ object Partida {
         val t = o.optDouble("temp", 0.0)
         if (t > 0) p.add("Calor máx. ${t.toInt()}°C" + if (t >= 43) " ⚠ alto" else "")
         p.add(if (o.optBoolean("memBaixa")) "Memória apertada" else "Memória ok")
+        if (o.has("fps")) p.add("FPS médio ${o.optInt("fps")} (mín. ${o.optInt("fpsMin")})")
+        if (o.has("ping")) p.add("Ping médio ${o.optInt("ping")} ms")
         return p.joinToString(" · ")
     }
 }
@@ -828,13 +840,10 @@ class AjudaScreen(a: MainActivity) : Screen(a) {
 
     private fun busca() {
         ultimaBusca = SystemClock.elapsedRealtime()
-        Bg.io {
-            val j = Comunidade.x(act, "sup_ler")
-            Bg.ui {
-                carregou = true
-                if (j?.optBoolean("ok") == true) { msgs = j.optJSONArray("msgs"); Comunidade.supNovas = 0 }
-                redesenha()
-            }
+        Bg.run({ Comunidade.x(act, "sup_ler") }, 20_000) { j ->
+            carregou = true
+            if (j?.optBoolean("ok") == true) { msgs = j.optJSONArray("msgs"); Comunidade.supNovas = 0 }
+            redesenha()
         }
     }
 
@@ -1009,15 +1018,14 @@ class RankScreen(a: MainActivity) : Screen(a) {
         if (carregando) return
         carregando = true; erro = false
         redesenha()
-        Bg.io {
+        Bg.run({
             if (!BuildConfig.PREVIEW) try { Rank.enviar(act, forcar = true) } catch (_: Throwable) {}
-            val l = if (BuildConfig.PREVIEW) listOf(
+            if (BuildConfig.PREVIEW) listOf(
                 Rank.Linha("Aucerola", 42, 7, 380.0, 120, 9, true, 900, true, "o mais brabo do NOCRY", 520.0, 49, mapOf(3.5 to 20, 10.0 to 15), Rank.estilo),
                 Rank.Linha("Kauã", 30, 12, 210.0, 80, 5, false, 600, jog = 300.0, salas = 42),
                 Rank.Linha("Lipe", 22, 9, 150.0, 40, 3, false, 420, jog = 210.0, salas = 31))
             else try { Rank.lista(act, if (mes) Rank.mesAtual() else "geral", por) } catch (_: Throwable) { null }
-            Bg.ui { linhas = l; erro = l == null; carregando = false; versao++; redesenha() }
-        }
+        }, 25_000) { l -> linhas = l; erro = l == null; carregando = false; versao++; redesenha() }
     }
 
     /** 4 números lado a lado: vitórias, R$, bypass e tempo de app */
@@ -1217,7 +1225,7 @@ class RankScreen(a: MainActivity) : Screen(a) {
 // ---------------------------------------------------------------- PARTIDAS (relatórios)
 class PartidasScreen(a: MainActivity) : Screen(a) {
     override val titulo = "Partidas"
-    override fun key(): String = "${Comunidade.versao}|${Partida.jogando}|${Sys.acessibilidadeLigada()}|${Prefs.lerNum("partida_notif", 1L)}"
+    override fun key(): String = "${Comunidade.versao}|${Partida.jogando}|${Sys.acessibilidadeLigada()}|${Prefs.lerNum("partida_notif", 1L)}|${BarraJogo.ligada()}"
 
     override fun render() {
         limpa()
@@ -1233,6 +1241,9 @@ class PartidasScreen(a: MainActivity) : Screen(a) {
         add(Ui.toggle(c, "Lembrete de pausa", "A cada 2 horas seguidas jogando, avisa pra descansar e beber água", Prefs.lerNum("pausa_aviso", 1L) == 1L) {
             Prefs.gravaNum("pausa_aviso", if (it) 1L else 0L); redesenha()
         }, 8)
+        add(Ui.toggle(c, "Barra no jogo: FPS, ping e calor", "Uma faixa pequena no canto do Free Fire, atualizando a cada segundo. O FPS precisa da conexão do NOCRY ligada. Não pega toque.", BarraJogo.ligada()) {
+            BarraJogo.liga(it); redesenha()
+        }, 8)
         val l = Partida.lista()
         add(Ui.secao(c, "últimas partidas"), 20)
         if (l.length() == 0) { add(Ui.dica(c, "Nenhuma partida ainda. Jogue um pouco e feche o Free Fire.", Ui.Dica.INFO), 10); return }
@@ -1245,6 +1256,8 @@ class PartidasScreen(a: MainActivity) : Screen(a) {
             if (b0 >= 0 && b1 >= 0) k.addView(linhaValor(c, "Bateria", "$b0% → $b1% (−${b0 - b1}%)", if (b0 - b1 >= 25) Ui.WARN else Ui.TEXT), Ui.lp(top = 8, c = c))
             val t = o.optDouble("temp", 0.0)
             if (t > 0) k.addView(linhaValor(c, "Calor máximo", "${t.toInt()}°C" + if (t >= 43) " · alto" else "", if (t >= 43) Ui.BAD else Ui.TEXT), Ui.lp(top = 6, c = c))
+            if (o.has("fps")) k.addView(linhaValor(c, "FPS", "média ${o.optInt("fps")} · mín. ${o.optInt("fpsMin")}", if (o.optInt("fps") < 45) Ui.WARN else Ui.TEXT), Ui.lp(top = 6, c = c))
+            if (o.has("ping")) k.addView(linhaValor(c, "Ping", "média ${o.optInt("ping")} ms · pico ${o.optInt("pingMax")} ms", if (o.optInt("ping") >= 80) Ui.WARN else Ui.TEXT), Ui.lp(top = 6, c = c))
             k.addView(linhaValor(c, "Memória", if (o.optBoolean("memBaixa")) "apertada" else "ok" + o.optLong("memMb", -1).let { m -> if (m > 0) " (mín. $m MB livres)" else "" },
                 if (o.optBoolean("memBaixa")) Ui.WARN else Ui.TEXT), Ui.lp(top = 6, c = c))
             val comp = Ui.text(c, "compartilhar", 11f, Theme.luz1(), true)
@@ -1266,9 +1279,8 @@ class EventosScreen(a: MainActivity) : Screen(a) {
     override fun aoMostrar() { super.aoMostrar(); busca() }
 
     private fun busca() {
-        Bg.io {
-            val j = Comunidade.x(act, "ev_lista")
-            Bg.ui { carregou = true; lista = if (j?.optBoolean("ok") == true) j.optJSONArray("eventos") else null; redesenha() }
+        Bg.run({ Comunidade.x(act, "ev_lista") }, 20_000) { j ->
+            carregou = true; lista = if (j?.optBoolean("ok") == true) j.optJSONArray("eventos") else null; redesenha()
         }
     }
 
@@ -1329,17 +1341,14 @@ class AmigosScreen(a: MainActivity) : Screen(a) {
     private fun busca() {
         ultimaBusca = SystemClock.elapsedRealtime()
         if (Prefs.extraTxt("am_codigo") == null) { carregou = true; redesenha(); return }
-        Bg.io {
-            val j = Comunidade.x(act, "am_lista")
-            Bg.ui {
-                carregou = true
-                if (j?.optBoolean("ok") == true) {
-                    dados = j
-                    val n = j.optJSONArray("amigos")?.let { a -> (0 until a.length()).count { a.optJSONObject(it)?.optString("estado") == "amigo" } } ?: 0
-                    Prefs.gravaNum("amigos_n", n.toLong())
-                } else if (j?.optString("reason") == "sem_perfil") Prefs.extraTxt("am_codigo", null)
-                redesenha()
-            }
+        Bg.run({ Comunidade.x(act, "am_lista") }, 20_000) { j ->
+            carregou = true
+            if (j?.optBoolean("ok") == true) {
+                dados = j
+                val n = j.optJSONArray("amigos")?.let { a -> (0 until a.length()).count { a.optJSONObject(it)?.optString("estado") == "amigo" } } ?: 0
+                Prefs.gravaNum("amigos_n", n.toLong())
+            } else if (j?.optString("reason") == "sem_perfil") Prefs.extraTxt("am_codigo", null)
+            redesenha()
         }
     }
 
@@ -1347,10 +1356,7 @@ class AmigosScreen(a: MainActivity) : Screen(a) {
         if (ocupado) return
         ocupado = true
         redesenha()
-        Bg.io {
-            val j = Comunidade.x(act, op, extra)
-            Bg.ui { ocupado = false; Ui.toast(act, if (j?.optBoolean("ok") == true) ok else Comunidade.motivo(j)); busca() }
-        }
+        Bg.run({ Comunidade.x(act, op, extra) }, 20_000) { j -> ocupado = false; Ui.toast(act, if (j?.optBoolean("ok") == true) ok else Comunidade.motivo(j)); busca() }
     }
 
     private fun ativ(o: JSONObject): String {
@@ -1421,7 +1427,11 @@ class AmigosScreen(a: MainActivity) : Screen(a) {
         }, 8)
 
         val d = dados
-        if (!carregou || d == null) { add(Ui.text(c, if (!carregou) "Carregando..." else "Sem internet agora.", 12f, Ui.MUTED), 14); conquistas(); return }
+        if (!carregou) { add(Ui.text(c, "Carregando...", 12f, Ui.MUTED), 14); conquistas(); return }
+        if (d == null) {
+            add(Ui.dica(c, "Sem internet agora. Toque pra tentar de novo.", Ui.Dica.AVISO).also { v -> Ui.clique(v) { carregou = false; redesenha(); busca() } }, 14)
+            conquistas(); return
+        }
         val arr = d.optJSONArray("amigos") ?: JSONArray()
         val todos = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
         val recebidos = todos.filter { it.optString("estado") == "recebido" }

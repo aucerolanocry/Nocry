@@ -478,7 +478,6 @@ object Otm {
         if (hz < 90 || hz > 240) hz = 0
         val libs = plano.libs
         val games = libs.filter { it.startsWith("com.dts.freefire") }
-        val perf = 0
         val msgs = cand.filter { it in MSG_APPS.split(' ') }.joinToString(", ") { nome(it) }
 
         val frio = if (full) plano.frio else emptyList()
@@ -486,7 +485,7 @@ object Otm {
             "FRIO=\"" + frio.joinToString(" ") + "\"\n" +
             "LIB=\"" + libs.joinToString(" ") + "\"\n" +
             "GAMES=\"" + games.joinToString(" ") + "\"\n" +
-            "ANIM=1\nREDE=1\nEXTRA=1\nPERF=$perf\nHZ=$hz\nFULL=${if (full) 1 else 0}\n" +
+            "ANIM=1\nREDE=1\nEXTRA=1\nHZ=$hz\nFULL=${if (full) 1 else 0}\n" +
             "RES=${resolucaoFF().takeIf { full && it < 100 }?.let { "0." + (it / 10) } ?: ""}\nJOY=${if (full && joyose()) 1 else 0}\n" +
             asset("otm_cfg.sh") + "\n" + asset("otm_aplica.sh")
 

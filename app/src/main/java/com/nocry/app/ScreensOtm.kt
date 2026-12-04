@@ -266,7 +266,7 @@ class OtmVerScreen(a: MainActivity) : Screen(a) {
         add(grupoApps(c, "ficam protegidos (${p.x.size})",
             p.x.map { Ui.item(c, Otm.curto(it.pk), it.why, R.drawable.ic_shield) }, "nenhum"), 20)
         val sis = ArrayList<View>()
-        for (s in p.s.take(12)) sis.add(Ui.item(c, Otm.curto(s.pk), if (s.pode) "pode fechar (em Fechar mais apps)" else "sistema" + (if (s.why.isNotEmpty()) " · " + s.why else ""), 0, "${Otm.mb(s.kb)} MB"))
+        for (s in p.s.take(12)) sis.add(Ui.item(c, Otm.curto(s.pk), if (s.pode) "o FULL fecha na partida" else "sistema" + (if (s.why.isNotEmpty()) " · " + s.why else ""), 0, "${Otm.mb(s.kb)} MB"))
         if (p.s.size > 12) sis.add(Ui.item(c, "+ mais ${p.s.size - 12} apps do sistema"))
         if (p.n.isNotEmpty()) sis.add(Ui.item(c, "+ ${p.n.size} processos nativos do Android", "não mexe", 0, "${Otm.mb(p.n.sumOf { it.kb })} MB"))
         add(grupoApps(c, "sistema rodando — só olhando (${p.s.size})", sis, "nenhum"), 20)

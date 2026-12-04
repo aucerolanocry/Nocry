@@ -251,7 +251,7 @@ class ContaScreen(a: MainActivity) : Screen(a) {
         if (carregando) return
         carregando = true; erro = false
         val app = act.applicationContext
-        Bg.run({ Conta.atualizar(app) }) { j -> carregando = false; erro = j == null; redesenha() }
+        Bg.run({ Conta.atualizar(app) }, 20_000) { j -> carregando = false; erro = j == null; redesenha() }
     }
 
     private fun barra(c: Context, prog: Float): View {

@@ -87,11 +87,20 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             Atalho(R.drawable.ic_log, "Caderno", false) { act.abre(CadernoScreen(act)) },
             Atalho(R.drawable.ic_gamepad, "Partidas", Partida.jogando) { act.abre(PartidasScreen(act)) }
         )
+        // 2ª fila (1.0.167): o que antes ficava escondido em outras telas (Amigos só abria pela notificação)
+        val lista2 = listOf(
+            Atalho(R.drawable.ic_user, "Amigos", false) { act.abre(AmigosScreen(act)) },
+            Atalho(R.drawable.ic_bolt, "Moedas", false) { act.abre(ContaScreen(act)) },
+            Atalho(R.drawable.ic_crown, "Loja", false) { act.abre(LojaScreen(act)) },
+            Atalho(R.drawable.ic_play, "Sorteio", false) { act.abre(SorteioScreen(act)) },
+            Atalho(R.drawable.ic_image, "Galeria", false) { act.abre(GaleriaScreen(act)) }
+        )
         fun ponto(): View = View(c).also { it.background = Ui.shape(c, Ui.WARN, 99) }
-        // opção C: uma fila só com os atalhos (5), ícone em cima e nome embaixo
+        // opção C: filas de 5 atalhos, ícone em cima e nome embaixo
         val box = Ui.vbox(c)
+        for ((n, fila) in listOf(lista, lista2).withIndex()) {
         val linha = Ui.hbox(c)
-        lista.forEachIndexed { j, a ->
+        fila.forEachIndexed { j, a ->
             val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             if (j > 0) lp.leftMargin = Ui.dp(c, 6)
             val cel = android.widget.FrameLayout(c)
@@ -111,7 +120,8 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             if (a.alerta) cel.addView(ponto(), android.widget.FrameLayout.LayoutParams(Ui.dp(c, 9), Ui.dp(c, 9), Gravity.TOP or Gravity.END).also { it.topMargin = Ui.dp(c, 5); it.rightMargin = Ui.dp(c, 5) })
             linha.addView(cel, lp)
         }
-        box.addView(linha)
+        box.addView(linha, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).also { if (n > 0) it.topMargin = Ui.dp(c, 6) })
+        }
         return box
     }
     private fun estiloD() = Prefs.extraTxt("inicio_estilo") == "D"

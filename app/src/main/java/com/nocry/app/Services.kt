@@ -28,10 +28,13 @@ import java.io.InputStreamReader
 class KeyService : AccessibilityService() {
     companion object {
         @Volatile var ativo = false
+        /** o serviço ligado agora (a barra de FPS usa a janela dele por cima do jogo) */
+        @Volatile var inst: KeyService? = null
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        inst = this
         val i = serviceInfo
         if (i != null) {
             i.flags = i.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
@@ -61,12 +64,16 @@ class KeyService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         ativo = false
+        try { BarraJogo.oculta() } catch (_: Throwable) {}
+        inst = null
         NLog.add("acessibilidade", "desconectado")
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         ativo = false
+        try { BarraJogo.oculta() } catch (_: Throwable) {}
+        inst = null
         super.onDestroy()
     }
 }

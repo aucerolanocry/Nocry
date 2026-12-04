@@ -115,10 +115,6 @@ f_lat() {
   r=$(cmd wifi force-low-latency-mode enabled </dev/null 2>&1)
   case "$r" in *nknown*|*xception*|*rror*|*nvalid*|*"Can't find"*|*ermission*|*ailure*|*"not allowed"*|*"does not have"*|*rivileg*|*"Failed transaction"*) ;; *) echo "N|1" ;; esac
 }
-f_perf() {      # desempenho fixo da CPU/GPU (comando oficial do Android 11+; so vale se o aparelho aceitar). OPCIONAL: trava num nivel estavel, nao no maximo
-  r=$(cmd power set-fixed-performance-mode-enabled true </dev/null 2>&1)
-  case "$r" in *nknown*|*xception*|*rror*|*nvalid*|*"Can't find"*|*ailure*|*"Failed transaction"*) ;; *) echo "F|1" ;; esac
-}
 gm() { r=$(cmd game list-modes "$1" </dev/null 2>/dev/null | tr -d '\r' | head -1); case "$r" in *"current mode"*) echo "$r" ;; esac; }     # so se o celular entende "list-modes"
 f_jogo() {      # modo jogo "desempenho" no Free Fire (Android 12+): so se o jogo oferece esse modo e o celular aceita
   p="$1"
@@ -165,7 +161,6 @@ if [ "${FULL:-0}" = 1 ]; then      # FULL: tudo que e real e volta ao desativar 
   par f_net
   [ "$SDK" -ge 29 ] && par f_lat
 fi
-[ "$PERF" = 1 ] && [ "$SDK" -ge 30 ] && par f_perf
 f_res() {      # Android 13+: o FF desenha numa resolução menor (mais FPS e menos calor). Só vale se o jogo não cuida disso sozinho; volta ao desativar
   p="$1"
   prev=$(cmd device_config get game_overlay "$p" </dev/null 2>/dev/null | tr -d '\r')
