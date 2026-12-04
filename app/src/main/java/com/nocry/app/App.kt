@@ -30,6 +30,9 @@ class App : Application() {
         Sniper.init(this)
         try { AdbAuto.ouvir(this) } catch (_: Throwable) {}
         NLog.add("app", "iniciou")
+        // a acessibilidade às vezes não volta depois de reiniciar/atualizar: confere (o serviço também confere a cada 30 s)
+        Bg.later(25_000) { Sys.vigiaAcessibilidade("app abriu") }
+        Bg.later(150_000) { Sys.vigiaAcessibilidade("app abriu") }
         // toque via volume/carregador e modo carregador saíram: quem tinha algum ligado volta ao normal sozinho
         if (Engine.temModoAntigo()) Bg.io { Engine.desligarModosAntigos() }
     }

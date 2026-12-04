@@ -41,6 +41,7 @@ class KeyService : AccessibilityService() {
             serviceInfo = i
         }
         ativo = true
+        Prefs.gravaNum("acc_quer", 1L)      // a pessoa usa: se cair depois (reinício, atualização), a vigia religa
         NLog.add("acessibilidade", "conectado")
     }
 
@@ -290,6 +291,7 @@ class NocryService : Service() {
                     if (Adb.connected) SegundoPlano.garantePeloAdb()
                     if (Prefs.otmAuto) OtmAuto.tick(this)
                     if (Prefs.otmVigia) OtmVigia.tick()
+                    if (n % 10 == 5) Sys.vigiaAcessibilidade("serviço")
                 } catch (t: Throwable) {
                     // o bypass/otimização foi desligado enquanto este ciclo esperava o ADB: a espera é cortada de propósito, não é erro
                     if (t !is InterruptedException && t.cause !is InterruptedException) NLog.add("servico", "adb: $t")

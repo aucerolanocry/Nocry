@@ -218,4 +218,6 @@ echo "V|$v|$t|$vivos"
 echo "MEM_DEPOIS=$(mem)"
 pd_fim
 tm conferir
+# o que ainda roda pendurado neste script (se o celular segurar a conversa depois do FIM, o app mostra no log)
+ps -A -o ppid=,comm= </dev/null 2>/dev/null | while read pp nm; do [ "$pp" = "$$" ] && case "$nm" in ps|sh|mksh|toybox) ;; *) echo "R|$nm" ;; esac; done
 echo FIM

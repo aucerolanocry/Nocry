@@ -59,11 +59,16 @@ object BarraJogo {
     @Volatile private var nPing = 0
     @Volatile private var maxPing = 0
 
+    // o que já foi pro log nesta partida (cada motivo uma vez só, pra dar pra saber por que a barra/FPS não funcionou)
+    private val avisado = HashSet<String>()
+    private fun logUmaVez(chave: String, texto: String) { if (synchronized(avisado) { avisado.add(chave) }) NLog.add("barra", texto) }
+
     /** partida nova: zera as contas */
     fun inicia() {
         somaFps = 0; nFps = 0; minFps = Int.MAX_VALUE
         somaPing = 0; nPing = 0; maxPing = 0
         camada = null; uidJogo = null; ipJogo = null
+        synchronized(avisado) { avisado.clear() }
     }
 
     /** média e mínimo de FPS, média e pico de ping da partida (−1 = não mediu) */
@@ -76,6 +81,7 @@ object BarraJogo {
     /** o FF veio pra frente */
     fun mostra(pkg: String) {
         if (!ligada() || pkg.isEmpty()) return
+        if (KeyService.inst == null) { logUmaVez("sem-acc", "não apareceu: a acessibilidade não está rodando"); Sys.vigiaAcessibilidade("barra no jogo"); return }
         main.post {
             if (pacote != pkg) { pacote = pkg; camada = null; uidJogo = null; ipJogo = null }
             if (view == null) poe()
@@ -122,7 +128,7 @@ object BarraJogo {
             x = dp(6); y = dp(2)
             if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
-        try { wm.addView(tv, lp); view = tv } catch (t: Throwable) { NLog.add("barra", "não abriu: " + t.javaClass.simpleName) }
+        try { wm.addView(tv, lp); view = tv; logUmaVez("abriu", "apareceu no jogo") } catch (t: Throwable) { NLog.add("barra", "não abriu: " + t.javaClass.simpleName) }
     }
 
     private fun laco(g: Int) {
@@ -131,6 +137,7 @@ object BarraJogo {
             try {
                 temp = calor()
                 val adb = try { Adb.connected } catch (_: Throwable) { false }
+                if (!adb) logUmaVez("sem-adb", "sem a conexão do NOCRY (ADB): mostra só ping e calor")
                 if (adb) {
                     fps = medeFps() ?: -1
                     if (fps >= 0) { somaFps += fps; nFps++; if (fps < minFps) minFps = fps }
@@ -171,7 +178,10 @@ object BarraJogo {
             l = cands.firstOrNull { it.startsWith("SurfaceView") && it.contains("BLAST") }
                 ?: cands.firstOrNull { it.startsWith("SurfaceView") }
                 ?: cands.lastOrNull()
-                ?: return null
+            if (l == null) {
+                logUmaVez("sem-camada", "FPS: não achei o FF na lista da tela (${r.lines().size} linhas, ${if (r.isBlank()) "resposta vazia" else "nenhuma com $pacote"})")
+                return null
+            }
             camada = l
         }
         val agora = System.nanoTime()
@@ -179,7 +189,11 @@ object BarraJogo {
         val linhas = out.lines().drop(1).map { it.trim().split(Regex("\\s+")) }.filter { it.size >= 3 }
         fun coluna(i: Int) = linhas.mapNotNull { it[i].toLongOrNull() }.filter { it in 1 until Long.MAX_VALUE }
         val tempos = coluna(1).takeIf { it.size >= 2 } ?: coluna(0)      // alguns aparelhos não preenchem a 2ª coluna
-        if (tempos.size < 2) { camada = null; return null }      // camada mudou (troca de tela do jogo): procura de novo
+        if (tempos.size < 2) {      // camada mudou (troca de tela do jogo): procura de novo
+            logUmaVez("sem-tempos", "FPS: o celular não deu os tempos da camada ${l.take(90)} (${out.lines().size} linhas)")
+            camada = null; return null
+        }
+        logUmaVez("mediu", "FPS medindo pela camada ${l.take(90)}")
         val fim = maxOf(tempos.maxOrNull() ?: return null, agora - 300_000_000L)
         return tempos.count { it > fim - 1_000_000_000L && it <= fim }.coerceAtMost(240)
     }

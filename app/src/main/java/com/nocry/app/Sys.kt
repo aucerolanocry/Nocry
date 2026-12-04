@@ -199,7 +199,64 @@ object Sys {
         return ok
     }
 
+    // A acessibilidade (escuta do volume, FF abrindo, barra no jogo) às vezes não volta sozinha depois de reiniciar
+    // o celular ou atualizar o app (log de um Poco X7 Pro, HyperOS: nenhum "conectado" depois do reinício das 11:09).
+    // Se a pessoa usa (já conectou antes e não desligou pelo app), o app religa: tira da lista e põe de novo.
+    private var ultimaTentativaAcc = 0L
+    private var tentativasAcc = 0
+    @Volatile private var religandoAcc = false
+
+    /** confere de tempos em tempos: devia estar ligada e não está rodando? religa (no máximo 4 vezes por abertura do app) */
+    fun vigiaAcessibilidade(motivo: String) {
+        if (KeyService.ativo) { tentativasAcc = 0; return }
+        // quem já usava antes desta versão: está na lista do Android, ou ligou a barra no jogo / bypass pelo volume
+        if (Prefs.lerNum("acc_quer", -1L) == -1L)
+            Prefs.gravaNum("acc_quer", if (acessibilidadeLigada() || BarraJogo.ligada() || Prefs.bypassVolAtivo) 1L else 0L)
+        if (Prefs.lerNum("acc_quer", 0L) != 1L || religandoAcc) return
+        val agora = android.os.SystemClock.elapsedRealtime()
+        // o app acabou de abrir: o Android ainda pode estar ligando ela sozinho
+        if (agora - android.os.Process.getStartElapsedRealtime() < 20_000) return
+        if (tentativasAcc >= 4 || agora - ultimaTentativaAcc < 120_000) return
+        ultimaTentativaAcc = agora
+        tentativasAcc++
+        religandoAcc = true
+        Bg.io { try { religarAcessibilidade(motivo) } finally { religandoAcc = false } }
+    }
+
+    /** força o Android a ligar a acessibilidade de novo: tira o NOCRY da lista e põe de volta. Devolve se voltou */
+    fun religarAcessibilidade(motivo: String): Boolean {
+        val svc = servico()
+        val atual = getSecureStr(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+        val sem = atual.split(':').filter { it.isNotBlank() && !it.equals(svc, ignoreCase = true) }.joinToString(":")
+        val com = if (sem.isEmpty()) svc else "$sem:$svc"
+        var feito = false
+        if (hasWriteSecure()) {
+            try {
+                Settings.Secure.putString(app.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, sem)
+                Thread.sleep(500)
+                Settings.Secure.putString(app.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, com)
+                Settings.Secure.putString(app.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, "1")
+                feito = true
+            } catch (_: Exception) {}
+        }
+        if (!feito && Adb.connected) {
+            Adb.exec(
+                "settings put secure enabled_accessibility_services '$sem' </dev/null >/dev/null 2>&1; sleep 0.5; " +
+                    "settings put secure enabled_accessibility_services '$com' </dev/null >/dev/null 2>&1; " +
+                    "settings put secure accessibility_enabled 1 </dev/null >/dev/null 2>&1",
+                8000
+            )
+            feito = true
+        }
+        if (!feito) { NLog.add("acessibilidade", "caiu e não deu pra religar sozinha ($motivo): falta a permissão ou o ADB"); return false }
+        for (i in 1..10) { if (KeyService.ativo) break; try { Thread.sleep(500) } catch (_: InterruptedException) { break } }
+        val ok = KeyService.ativo
+        NLog.add("acessibilidade", if (ok) "tinha caído, religuei sozinha ($motivo)" else "tinha caído, tentei religar ($motivo) e não voltou")
+        return ok
+    }
+
     fun desligarAcessibilidade() {
+        Prefs.gravaNum("acc_quer", 0L)      // a pessoa desligou: a vigia não religa
         if (!hasWriteSecure()) return
         try {
             val atual = getSecureStr(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return

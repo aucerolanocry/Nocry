@@ -1225,7 +1225,8 @@ class RankScreen(a: MainActivity) : Screen(a) {
 // ---------------------------------------------------------------- PARTIDAS (relatórios)
 class PartidasScreen(a: MainActivity) : Screen(a) {
     override val titulo = "Partidas"
-    override fun key(): String = "${Comunidade.versao}|${Partida.jogando}|${Sys.acessibilidadeLigada()}|${Prefs.lerNum("partida_notif", 1L)}|${BarraJogo.ligada()}"
+    override fun key(): String = "${Comunidade.versao}|${Partida.jogando}|${Sys.acessibilidadeLigada()}|${KeyService.ativo}|${Prefs.lerNum("partida_notif", 1L)}|${BarraJogo.ligada()}"
+    private var religandoAcc = false
 
     override fun render() {
         limpa()
@@ -1233,6 +1234,19 @@ class PartidasScreen(a: MainActivity) : Screen(a) {
         cabecalho(titulo, "Quando você fecha o Free Fire, o app mostra quanto tempo jogou, quanto a bateria caiu, o calor e a memória. Partidas com menos de 2 minutos não contam.")
         if (!Sys.acessibilidadeLigada()) {
             add(Ui.dica(c, "Ligue a acessibilidade do NOCRY (passo na Conexão). É ela que percebe quando o Free Fire abre e fecha.", Ui.Dica.AVISO), 12)
+        } else if (!KeyService.ativo) {
+            // está na lista do Android mas não está rodando (acontece depois de reiniciar ou atualizar): sem ela, nem relatório nem barra
+            val d = Ui.dica(c, if (religandoAcc) "Religando a acessibilidade..." else "A acessibilidade do NOCRY está ligada mas parou de rodar. Sem ela, a barra no jogo e o relatório não funcionam. Toque aqui pra religar.", Ui.Dica.AVISO)
+            Ui.clique(d) {
+                if (religandoAcc) return@clique
+                religandoAcc = true; redesenha()
+                Bg.run({ Sys.religarAcessibilidade("tela Partidas") }) { ok ->
+                    religandoAcc = false
+                    Ui.toast(act, if (ok == true) "ACESSIBILIDADE RODANDO DE NOVO" else "NÃO VOLTOU: DESLIGUE E LIGUE NA CONEXÃO")
+                    redesenha()
+                }
+            }
+            add(d, 12)
         }
         if (Partida.jogando) add(Ui.dica(c, "Free Fire aberto agora: o relatório sai quando você fechar.", Ui.Dica.OK), 12)
         add(Ui.toggle(c, "Avisar no fim da partida", "Notificação com o resumo quando fechar o jogo", Prefs.lerNum("partida_notif", 1L) == 1L) {

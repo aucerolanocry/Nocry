@@ -334,6 +334,90 @@ object Adb {
         return exec("sh $arq </dev/null 2>&1; rm -f $arq", timeoutMs)
     }
 
+    // ---------------- scripts grandes guardados no celular ----------------
+    // Antes o script inteiro (~16 KB) ia pro celular toda vez, em ~10 pedaços: ~8 s só de envio (log de 04/12:
+    // "envio 8,4s"). Agora a parte que vem do app fica guardada em /data/local/tmp e só vai de novo quando muda
+    // (numa atualização do app). Cada vez só vão as variáveis do momento.
+
+    /** guarda [estatico] no celular (se ainda não estiver igual lá). Devolve o caminho ou null se não deu */
+    private fun guardado(tipo: String, estatico: String): String? {
+        val corpo = soAscii(estatico)
+        val marca = "#NOCRY_OK_" + Integer.toHexString(corpo.hashCode()) + "_" + corpo.length
+        val caminho = "/data/local/tmp/.nocry_g_$tipo.sh"
+        if (execAgora("tail -n 1 $caminho 2>/dev/null", 6000).out.trim() == marca) return caminho
+        val tmp = gravarScript0(corpo + "\n" + marca + "\n") ?: return null
+        val r = execAgora("mv -f $tmp $caminho 2>/dev/null && tail -n 1 $caminho 2>/dev/null", 8000).out.trim()
+        if (r == marca) return caminho
+        execAgora("rm -f $tmp $caminho 2>/dev/null", 4000)
+        return null
+    }
+
+    /**
+     * roda [antes] (as variáveis do momento) + [estatico] (o script do app, guardado no celular).
+     * [fim] = a última linha que o script escreve: quando ela chega, não espera o celular fechar a conversa.
+     * Se não der pra guardar, manda tudo junto como antes.
+     */
+    fun execScriptGuardado(tipo: String, antes: String, estatico: String, timeoutMs: Long, fim: String, onLine: ((String) -> Unit)? = null): Res {
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        val g = try { guardado(tipo, estatico) } catch (_: Throwable) { null }
+        val cmd: String
+        var arq: String? = null
+        if (g == null) {
+            NLog.add("adb", "não deu pra guardar o script ($tipo) no celular: mandando inteiro")
+            arq = gravarScript0(antes + estatico)
+            cmd = if (arq != null) "sh $arq </dev/null 2>&1; rm -f $arq" else antes + estatico
+        } else {
+            val dyn = antes + ". $g\n"
+            if (dyn.length <= 1800) cmd = "{\n$dyn} </dev/null 2>&1"      // pequeno: vai junto com o pedido
+            else {
+                arq = gravarScript0(dyn)
+                cmd = if (arq != null) "sh $arq </dev/null 2>&1; rm -f $arq" else "{\n$dyn} </dev/null 2>&1"
+            }
+        }
+        ultimoEnvioMs = android.os.SystemClock.elapsedRealtime() - t0
+        return execAteFim(cmd, timeoutMs, fim, onLine)
+    }
+
+    /** lê a saída até a linha [fim]; chegou o fim e o celular não fecha a conversa em 1,5 s: para de esperar (antes esperava até o tempo máximo) */
+    private fun execAteFim(cmd: String, timeoutMs: Long, fim: String, onLine: ((String) -> Unit)?): Res {
+        val s = open(cmd) ?: return Res(false, "")
+        val all = StringBuilder()
+        val fimEm = java.util.concurrent.atomic.AtomicLong(0L)
+        val t = Thread {
+            try {
+                val r = BufferedReader(InputStreamReader(s.openInputStream(), Charsets.UTF_8))
+                while (true) {
+                    val l = r.readLine() ?: break
+                    val line = l.replace("\r", "")
+                    synchronized(all) { all.append(line).append('\n') }
+                    if (line.trim() == fim) fimEm.compareAndSet(0L, android.os.SystemClock.elapsedRealtime())
+                    if (onLine != null) try { onLine(line) } catch (_: Throwable) {}
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        t.isDaemon = true
+        t.start()
+        val ate = android.os.SystemClock.elapsedRealtime() + timeoutMs
+        var segurou = false
+        while (t.isAlive) {
+            val agora = android.os.SystemClock.elapsedRealtime()
+            if (agora >= ate) break
+            val f = fimEm.get()
+            if (f > 0L && agora - f > 1500L) { segurou = true; break }
+            t.join(200)
+        }
+        val done = !t.isAlive || fimEm.get() > 0L
+        try { s.close() } catch (_: Throwable) {}
+        if (t.isAlive) t.join(500)
+        val out = synchronized(all) { all.toString() }
+        if (segurou) {
+            val resto = out.lines().filter { it.startsWith("R|") }.map { it.removePrefix("R|") }.distinct().take(8)
+            NLog.add("adb", "o celular segurou a conversa depois do fim; parei de esperar" + if (resto.isNotEmpty()) " (ainda rodando: ${resto.joinToString(", ")})" else "")
+        }
+        return Res(done, out)
+    }
+
     fun execScriptLines(script: String, timeoutMs: Long, onLine: (String) -> Unit): Res {
         val arq = gravarScript(script) ?: return execLines(script, timeoutMs, onLine)
         return execLines("sh $arq </dev/null 2>&1; rm -f $arq", timeoutMs, onLine)

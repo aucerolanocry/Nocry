@@ -145,7 +145,7 @@ object Otm {
         if (!Adb.connected) return null
         // celular lento ou com muitos apps: tempo maior e uma segunda tentativa antes de desistir
         for (tentativa in 0 until 2) {
-            val r = Adb.execScript(asset("otm_cfg.sh") + "\n" + asset("otm_leitura.sh"), 75000)
+            val r = Adb.execScriptGuardado("leitura", "", asset("otm_cfg.sh") + "\n" + asset("otm_leitura.sh"), 75000, "@FIM")
             if (r.out.lines().any { it.trim() == "@FIM" }) { motivoLeitura = ""; return parse(r.out) }
             val fim = r.out.trim().lines().takeLast(2).joinToString(" | ").take(140)
             motivoLeitura = when {
@@ -481,13 +481,14 @@ object Otm {
         val msgs = cand.filter { it in MSG_APPS.split(' ') }.joinToString(", ") { nome(it) }
 
         val frio = if (full) plano.frio else emptyList()
-        val script = "PKGS=\"" + cand.joinToString(" ") + "\"\n" +
+        val vars = "PKGS=\"" + cand.joinToString(" ") + "\"\n" +
             "FRIO=\"" + frio.joinToString(" ") + "\"\n" +
             "LIB=\"" + libs.joinToString(" ") + "\"\n" +
             "GAMES=\"" + games.joinToString(" ") + "\"\n" +
             "ANIM=1\nREDE=1\nEXTRA=1\nHZ=$hz\nFULL=${if (full) 1 else 0}\n" +
-            "RES=${resolucaoFF().takeIf { full && it < 100 }?.let { "0." + (it / 10) } ?: ""}\nJOY=${if (full && joyose()) 1 else 0}\n" +
-            asset("otm_cfg.sh") + "\n" + asset("otm_aplica.sh")
+            "RES=${resolucaoFF().takeIf { full && it < 100 }?.let { "0." + (it / 10) } ?: ""}\nJOY=${if (full && joyose()) 1 else 0}\n"
+        // o script do app fica guardado no celular (só as variáveis acima vão toda vez)
+        val est = asset("otm_cfg.sh") + "\n" + asset("otm_aplica.sh")
 
         log(if (full) "OTIMIZANDO NO NÍVEL FULL..." else "OTIMIZANDO...")
         log("• CELULAR: " + plano.perfil())
@@ -497,7 +498,7 @@ object Otm {
 
         var kn = 0
         val tScript = agora()
-        val res = Adb.execScriptLines(script, 240000) { l ->
+        val res = Adb.execScriptGuardado("aplica", vars, est, 240000, "FIM") { l ->
             // cada mudança fica registrada na hora: se o NOCRY morrer no meio (limpeza da Xiaomi, travou),
             // o DESATIVAR ainda sabe o que desfazer. Antes só gravava quando o script inteiro acabava
             if (l.length > 1 && l[1] == '|' && l[0] in "ELWFNQHXDGA") try { guarda(l) } catch (_: Throwable) {}
@@ -672,18 +673,20 @@ object Otm {
                 "D" -> if (p.size >= 2) { if (p[1] == "ON") dSaver = 1 else if (p[1].all { it.isDigit() }) dUids.add(p[1]) }
             }
         }
-        val script = "LISTA=\"" + tokens.joinToString(" ") + "\"\n" +
+        val vars = "LISTA=\"" + tokens.joinToString(" ") + "\"\n" +
             "LIBERA=\"" + libera.joinToString(" ") + "\"\n" +
             "ANIMS=\"" + anims.joinToString(" ") + "\"\n" +
             "WLIMPA=\"" + wlimpa.joinToString(" ") + "\"\n" +
             "GAMES=\"" + gms.joinToString(" ") + "\"\n" +
             "FPERF=$fperf\nREDELAT=$redeLat\nLOCAL=$local\nHIPERF=$hiPerf\nXLIGA=\"" + xLiga.joinToString(" ") + "\"\n" +
             "DSAVER=$dSaver\nDUIDS=\"" + dUids.joinToString(" ") + "\"\n" +
-            "ORES=\"" + oRes.joinToString(" ") + "\"\n" +
-            asset("otm_cfg.sh") + "\n" + asset("otm_desfaz.sh")
+            "ORES=\"" + oRes.joinToString(" ") + "\"\n"
+        val est = asset("otm_cfg.sh") + "\n" + asset("otm_desfaz.sh")
         log("DESFAZENDO...")
         desfazFull(log)
-        val r = Adb.execScript(script, 180000)
+        val tScript = android.os.SystemClock.elapsedRealtime()
+        val r = Adb.execScriptGuardado("desfaz", vars, est, 180000, "FIM")
+        val msScript = android.os.SystemClock.elapsedRealtime() - tScript
         if (!r.out.lines().any { it.trim() == "FIM" }) {
             log("[x] O CELULAR NAO RESPONDEU — NADA FOI DESFEITO")
             log("• Tente de novo (o registro do que mudou continua guardado)")
@@ -701,7 +704,7 @@ object Otm {
             log("• Apps liberados para rodar em segundo plano de novo")
             log("• Animacoes, tela, wi-fi e standby voltaram ao que eram")
             NLog.add("otimizacao", "desativada")
-            NLog.add("otimizacao", "tempo: ${tempos(r.out).ifEmpty { "-" }} · total ${seg(android.os.SystemClock.elapsedRealtime() - t0)}")
+            NLog.add("otimizacao", "tempo: envio ${seg(Adb.ultimoEnvioMs)} · script ${seg(msScript - Adb.ultimoEnvioMs)} (${tempos(r.out).ifEmpty { "-" }}) · total ${seg(android.os.SystemClock.elapsedRealtime() - t0)}")
             return true
         }
         log("[!] VOLTOU $ok DE $t")
