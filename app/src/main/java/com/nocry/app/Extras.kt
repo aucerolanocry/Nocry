@@ -158,7 +158,10 @@ object Diag {
             r.add(Item("depuracao", "Depuração sem fio", dep, if (dep) "ligada" else "desligada",
                 "Ligue em Configurações › Opções do desenvolvedor › Depuração sem fio. Na Conexão do app tem o passo a passo."))
         }
+        val tAdb = android.os.SystemClock.elapsedRealtime()
         val adb = try { Adb.ensure(app) } catch (_: Throwable) { false }
+        val msAdb = android.os.SystemClock.elapsedRealtime() - tAdb
+        if (msAdb > 2000) NLog.add("diagnóstico", "conferir o ADB demorou ${msAdb}ms (${if (adb) "conectou" else "não conectou"})")
         r.add(Item("adb", "ADB", adb, if (adb) "conectado" else "desconectado",
             if (Adb.needsPairing) "Precisa parear de novo: abra a Conexão e siga o passo de parear." else "Abra a Conexão e toque em conectar."))
         val perm = Sys.hasWriteSecure()

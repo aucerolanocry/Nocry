@@ -687,7 +687,9 @@ object Acoes {
 
     /** confere tudo e arruma sozinho o que dá (ADB, escuta do volume, pastas) */
     private fun verificar(app: Context): String {
+        val t0 = android.os.SystemClock.elapsedRealtime()
         val itens = try { Diag.rodar(app) } catch (_: Throwable) { emptyList() }
+        val t1 = android.os.SystemClock.elapsedRealtime()
         val ruins = itens.filter { !it.ok }
         val linhas = ArrayList<String>()
         if (ruins.isEmpty()) linhas += "✓ conferi tudo: está tudo certo"
@@ -699,9 +701,13 @@ object Acoes {
             }
             linhas += if (arrumou) "✓ ${i.nome}: estava ${i.txt}, já arrumei" else "⚠ ${i.nome}: ${i.txt}. ${i.dica}"
         }
+        val t2 = android.os.SystemClock.elapsedRealtime()
         val ff = Prefs.bypassFf
         val (a, b) = Downloader.pastasInstaladas(ff)
         if (!a || !b) linhas += instalarPastas(app)
+        val t3 = android.os.SystemClock.elapsedRealtime()
+        // mostra no log qual parte demorou (pra achar lentidão)
+        if (t3 - t0 > 3000) NLog.add("ia", "verificar demorou: conferir ${t1 - t0}ms · arrumar ${t2 - t1}ms · pastas ${t3 - t2}ms")
         return linhas.joinToString("\n")
     }
 
