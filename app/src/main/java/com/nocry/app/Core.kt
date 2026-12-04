@@ -105,16 +105,22 @@ object NLog {
     @Volatile var versao = 0L
         private set
 
-    @Synchronized
     fun init(c: Context) {
         val f = File(c.filesDir, "nocry.log")
-        file = f
-        lines.clear()
+        synchronized(this) { file = f; lines.clear(); versao++ }
+        // lê o arquivo antigo na thread do log (antes lia na thread principal e atrasava a abertura do app).
+        // Ela é uma fila: a leitura roda antes de qualquer linha nova ser gravada, então nada se repete
         try {
-            if (f.exists()) f.readLines().takeLast(MAX).forEach { lines.addLast(it) }
-        } catch (_: Exception) {
-        }
-        versao++
+            escrita.execute {
+                val velhas = try { if (f.exists()) f.readLines().takeLast(MAX) else emptyList() } catch (_: Exception) { emptyList() }
+                synchronized(this) {
+                    val novas = lines.toList()
+                    lines.clear()
+                    (velhas + novas).takeLast(MAX).forEach { lines.addLast(it) }
+                    versao++
+                }
+            }
+        } catch (_: Throwable) {}
     }
 
     fun add(tag: String, msg: String) {

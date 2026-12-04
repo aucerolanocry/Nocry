@@ -55,6 +55,7 @@ object Atalhos {
 fun precisaEscutaVolume(): Boolean = Prefs.bypassVolAtivo || Prefs.bypassGatilho == "volume"
 
 class HomeScreen(a: MainActivity) : Screen(a) {
+    private companion object { val ffInstalado = HashMap<String, Pair<Long, Boolean>>() }
     override val titulo = "NOCRY"
     override val semBarra = true
     override val aba = 0
@@ -509,7 +510,14 @@ class HomeScreen(a: MainActivity) : Screen(a) {
         }
     }
 
-    private fun temFf(p: String) = try { act.packageManager.getLaunchIntentForPackage(p) != null } catch (_: Throwable) { false }
+    /** o FF está instalado? (pergunta pro Android no máximo a cada 30 s: o início chamava isso até 4 vezes a cada desenho) */
+    private fun temFf(p: String): Boolean {
+        val agora = android.os.SystemClock.elapsedRealtime()
+        ffInstalado[p]?.let { if (agora - it.first < 30_000) return it.second }
+        val r = try { act.packageManager.getLaunchIntentForPackage(p) != null } catch (_: Throwable) { false }
+        ffInstalado[p] = agora to r
+        return r
+    }
 
     /** o FF que abre no JOGAR: o escolhido se estiver instalado, senão o outro; null = nenhum instalado */
     private fun pacoteFf(): String? {

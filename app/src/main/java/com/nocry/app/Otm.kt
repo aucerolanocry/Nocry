@@ -354,10 +354,13 @@ object Otm {
     /** "ligada" e quantos apps ficaram congelados */
     @Volatile private var statusCache: Pair<Long, Pair<Boolean, Int>>? = null
 
-    /** a tela pergunta isso o tempo todo: confere o arquivo no máximo a cada 2 s */
+    /**
+     * a tela pergunta isso o tempo todo. Só este app grava o arquivo (e gravar/apagar já limpa o cache),
+     * então guarda por 60 s: antes conferia o arquivo a cada 2 s, no meio do desenho do início
+     */
     fun status(): Pair<Boolean, Int> {
         val agora = android.os.SystemClock.elapsedRealtime()
-        statusCache?.let { if (agora - it.first < 2000) return it.second }
+        statusCache?.let { if (agora - it.first < 60_000) return it.second }
         return lerStatus().also { statusCache = agora to it }
     }
 
