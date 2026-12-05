@@ -113,7 +113,7 @@ class OtmScreen(a: MainActivity) : Screen(a) {
             redesenha()
         }, 8)
         add(Ui.dica(c, if (full)
-            "FULL: fecha e congela tudo, até mensagens e apps do sistema. Com o FF aberto, fecha de novo o que voltar. Desliga localização, notificações por cima e dados móveis em 2º plano (menos FF e NOCRY). WhatsApp e cia só avisam depois que desativar."
+            "FULL: fecha e congela tudo, até mensagens e apps do sistema, e desliga até desativar os que voltam sozinhos (App Vault, Facebook, app do Google...). Com o FF aberto, a vigia fecha de novo o que voltar. Desliga localização, notificações por cima e dados móveis em 2º plano (menos FF e NOCRY). WhatsApp e cia só avisam depois que desativar."
             else "NORMAL: fecha e congela os apps que você instalou e o lixo do Google/Xiaomi. Mensagens (WhatsApp etc.) continuam avisando.",
             if (full) Ui.Dica.AVISO else Ui.Dica.INFO), 8)
         if (full) {
@@ -133,6 +133,38 @@ class OtmScreen(a: MainActivity) : Screen(a) {
                 } else { Otm.joyose(false); if (Otm.status().first) Ui.toast(act, "VOLTA AO NORMAL QUANDO DESATIVAR"); redesenha() }
                 if (v) redesenha()
             })
+            if (ehXiaomi()) {
+                val pmSabe = Otm.pmLigado()
+                val pmEsperando = !pmSabe && Otm.pmAnotado()
+                extras.add(Ui.item(c, "Modo desempenho da Xiaomi",
+                    when {
+                        pmSabe -> "liga junto com o FULL e volta ao desativar. Esquenta mais. Toque pra esquecer"
+                        pmEsperando -> "trocou pra Desempenho na Bateria? Toque aqui pra eu conferir"
+                        else -> "o NOCRY aprende a ligar o Desempenho da Bateria junto com o FULL. Toque pra ensinar"
+                    }, R.drawable.ic_bolt, when { pmSabe -> "ligado"; pmEsperando -> "conferir"; else -> "ensinar" }) {
+                    when {
+                        pmSabe -> Ui.dialogConfirma(act, "ESQUECER O MODO DESEMPENHO?", "O FULL para de ligar o modo desempenho da Xiaomi. Dá pra ensinar de novo depois.", "ESQUECER") {
+                            Otm.pmEsquecer(); redesenha()
+                        }
+                        pmEsperando -> Bg.run({ Otm.pmConferir() }) { r ->
+                            Ui.dialogAviso(act, if (r.first) "APRENDI!" else "AINDA NÃO", r.second, "OK") {}
+                            redesenha()
+                        }
+                        else -> Ui.dialogConfirma(act, "ENSINAR O MODO DESEMPENHO",
+                            "A Xiaomi não diz qual configuração esse modo muda, então o NOCRY descobre no seu celular:\n\n" +
+                                "1. Deixe a Bateria no modo Equilibrado.\n" +
+                                "2. Toque em ANOTAR: o NOCRY anota as configurações agora.\n" +
+                                "3. Na tela que abrir, troque pra Desempenho (não mexa em mais nada).\n" +
+                                "4. Volte aqui e toque em Modo desempenho da Xiaomi pra conferir.\n\n" +
+                                "Depois pode voltar pro Equilibrado: o FULL liga sozinho.", "ANOTAR") {
+                            Bg.run({ Otm.pmAnotar() }) { erro ->
+                                if (erro != null) Ui.toast(act, erro) else abreBateria(act)
+                                redesenha()
+                            }
+                        }
+                    }
+                })
+            }
             if (extras.isNotEmpty()) add(Ui.grupo(c, "turbo do FULL (opcional)", extras), 12)
         }
 
@@ -182,6 +214,23 @@ class OtmScreen(a: MainActivity) : Screen(a) {
         add(Ui.dica(c, "O automático e a vigia do FULL rodam com o NOCRY em segundo plano (fica uma notificação). Trave o NOCRY nos recentes (cadeado) pra Xiaomi não fechar ele.", Ui.Dica.INFO), 10)
 
     }
+}
+
+/** abre a tela de Bateria (onde fica o modo Desempenho da Xiaomi) */
+private fun abreBateria(act: MainActivity) {
+    val tentativas = listOf(
+        Intent().setClassName("com.miui.securitycenter", "com.miui.powercenter.PowerMainActivity"),
+        Intent(Intent.ACTION_POWER_USAGE_SUMMARY),
+        Intent(Settings.ACTION_SETTINGS)
+    )
+    for (i in tentativas) {
+        try {
+            act.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Ui.toast(act, "TROQUE PRA DESEMPENHO E VOLTE AQUI")
+            return
+        } catch (_: Throwable) {}
+    }
+    Ui.toast(act, "ABRA CONFIGURAÇÕES → BATERIA E TROQUE PRA DESEMPENHO")
 }
 
 private fun ehXiaomi(): Boolean = android.os.Build.MANUFACTURER.lowercase().let { "xiaomi" in it || "redmi" in it || "poco" in it }

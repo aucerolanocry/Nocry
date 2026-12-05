@@ -15,7 +15,7 @@ import java.io.File
 object Otm {
     private val opLock = Any()
 
-    private const val MSG_APPS = "com.whatsapp com.whatsapp.w4b org.telegram.messenger org.thoughtcrime.securesms com.facebook.orca com.discord"
+    const val MSG_APPS = "com.whatsapp com.whatsapp.w4b org.telegram.messenger org.thoughtcrime.securesms com.facebook.orca com.discord"
     private const val EXTRAS = "com.android.chrome com.google.android.youtube com.google.android.apps.youtube.music com.google.android.apps.photos com.google.android.gm com.google.android.apps.maps com.google.android.apps.docs com.google.android.videos"
     /** chamada de video (Google Meet, o novo e o antigo): ja vem protegido no NORMAL e no FULL; a pessoa pode liberar */
     private const val CHAMADAS = "com.google.android.apps.tachyon com.google.android.apps.meetings"
@@ -27,7 +27,7 @@ object Otm {
         "com.google.android.projection.gearhead com.facebook.services com.facebook.appmanager com.facebook.system com.google.android.googlequicksearchbox " +
         "com.google.android.tts com.google.android.apps.assistant com.miui.gallery com.miui.compass com.miui.calculator com.android.soundrecorder " +
         // mais da tela "Acelerar velocidade" da Xiaomi e outros que ficam na memória sem precisar
-        "com.android.htmlviewer com.android.externalstorage com.mi.globalminusscreen com.miui.miservice com.miui.bugreport com.miui.huanji " +
+        "com.mi.globalminusscreen com.miui.miservice com.miui.bugreport com.miui.huanji " +
         "com.xiaomi.discover com.miui.cleaner com.miui.virtualsim com.mi.android.globalFileexplorer com.android.fileexplorer com.miui.mediaviewer " +
         "com.xiaomi.mircs com.xiaomi.smarthome com.duokan.phone.remotecontroller com.miui.newmidrive com.xiaomi.midrop " +
         "com.google.android.apps.wellbeing com.google.android.apps.turbo com.google.android.feedback com.google.android.partnersetup " +
@@ -35,6 +35,15 @@ object Otm {
         "com.google.android.apps.youtube.kids com.google.android.apps.magazines com.google.android.apps.podcasts " +
         "com.netflix.partner.activation com.amazon.appmanager com.facebook.katana com.instagram.android com.zhiliaoapp.musically com.ss.android.ugc.trill"
     private const val MIUI = "com.miui.analytics com.miui.msa.global com.miui.systemAdSolution com.miui.hybrid com.miui.videoplayer com.miui.player com.xiaomi.mipicks com.mi.globalbrowser com.miui.weather2 com.miui.notes com.miui.contentextension com.miui.vipaccount com.xiaomi.glgm com.miui.thirdappassistant"
+
+    /** FULL: ficam DESLIGADOS até desativar (voltam sozinhos e não fazem falta no jogo). Só os que a lista do
+     *  Universal Android Debloater marca como seguros, mais o app do Google (o dono escolheu). Câmera, Play Store, serviços do
+     *  Google, WebView, Segurança e Bateria NUNCA entram. Desativar (ou reiniciar o celular) liga tudo de volta. */
+    private const val DESL_XIAOMI = "com.mi.globalminusscreen com.miui.personalassistant com.xiaomi.mi_connect_service com.miui.daemon " +
+        "com.miui.analytics com.miui.msa.global com.miui.systemAdSolution com.miui.voiceassist com.miui.voicetrigger com.xiaomi.aiasst.service " +
+        "com.xiaomi.aiasst.vision com.miui.hybrid com.miui.hybrid.accessory com.miui.translation.kingsoft com.xiaomi.mipicks"
+    private const val DESL_TODOS = "com.facebook.services com.facebook.appmanager com.facebook.system com.microsoft.appmanager " +
+        "com.microsoftsdk.crossdeviceservicebroker com.google.android.googlequicksearchbox"
 
     private val CRIT = Regex("^(android|com[.]android[.](settings|systemui|phone|dialer|contacts|mms|vending|stk|launcher|incallui|packageinstaller|permissioncontroller|documentsui|providers|server|bluetooth|nfc|shell|location|wifi|keychain|certinstaller|carrierconfig|storagemanager|webview|cellbroadcast|emergency|inputmethod)|com[.]google[.]android[.](gms|gsf|dialer|contacts|apps[.]messaging|packageinstaller|permissioncontroller|inputmethod|apps[.]nexuslauncher|setupwizard|webview|ext|networkstack|modulemetadata|captiveportallogin|safetycore)|com[.]miui[.](home|securitycenter|powerkeeper|system|core|phone|daemon|rom|face)|com[.]xiaomi[.](xmsf|account|finddevice|market)|com[.]samsung[.]android[.](incallui|dialer|messaging|app[.](contacts|telephony|spage|launcher)|knox|rubin|bixby|scs|fmm|security)|com[.]sec[.]android[.]|com[.](qualcomm|qti|mediatek)[.]|org[.]codeaurora[.])")
     private val EU = Regex.escape(Const.PKG)
@@ -112,7 +121,9 @@ object Otm {
         val libs: List<String>,
         val c: List<Cand>, val x: List<Prot>, val s: List<Sis>, val n: List<Nat>,
         /** FULL: apps instalados que NÃO estão rodando agora: congelam sem abrir (não ligam sozinhos em segundo plano) */
-        val frio: List<String> = emptyList()
+        val frio: List<String> = emptyList(),
+        /** FULL: apps que ficam desligados até desativar */
+        val desl: List<String> = emptyList()
     ) {
         fun p(k: String): String = props[k] ?: ""
         val sdk: Int get() = p("ro.build.version.sdk").toIntOrNull() ?: 0
@@ -325,7 +336,11 @@ object Otm {
                     !NUNCA_NO_FULL.containsMatchIn(pk) && razao(pk).isEmpty()
             }.distinct().sorted()
         }
-        return Plano(props, mt, ma, mf, hz, setfail, svc, libs, c, x, s, n, frio)
+        val xiaomi = props["ro.miui.ui.version.name"].orEmpty().isNotEmpty() || props["ro.mi.os.version.name"].orEmpty().isNotEmpty()
+        val desl = if (!full) emptyList() else
+            ((if (xiaomi) DESL_XIAOMI.split(' ') else emptyList()) + DESL_TODOS.split(' '))
+                .filter { pk -> pk in pkgall && razao(pk).isEmpty() }.distinct()
+        return Plano(props, mt, ma, mf, hz, setfail, svc, libs, c, x, s, n, frio, desl)
     }
 
     // ---------------- textos ----------------
@@ -481,12 +496,18 @@ object Otm {
         val msgs = cand.filter { it in MSG_APPS.split(' ') }.joinToString(", ") { nome(it) }
 
         val frio = if (full) plano.frio else emptyList()
+        // modo desempenho da Xiaomi (se a pessoa ensinou): as chaves vão junto e ficam anotadas pra o desativar aceitar
+        val pmUsar = if (full && pmLigado()) pmChaves() else emptyList()
+        if (pmUsar.isNotEmpty()) gravar("otm_pm_usado", (lerLinhas("otm_pm_usado") + pmUsar.map { it.substringBefore('=') }).distinct())
+        if (full) OtmVigia.zera()
         val vars = "PKGS=\"" + cand.joinToString(" ") + "\"\n" +
             "FRIO=\"" + frio.joinToString(" ") + "\"\n" +
             "LIB=\"" + libs.joinToString(" ") + "\"\n" +
             "GAMES=\"" + games.joinToString(" ") + "\"\n" +
             "ANIM=1\nREDE=1\nEXTRA=1\nHZ=$hz\nFULL=${if (full) 1 else 0}\n" +
-            "RES=${resolucaoFF().takeIf { full && it < 100 }?.let { "0." + (it / 10) } ?: ""}\nJOY=${if (full && joyose()) 1 else 0}\n"
+            "RES=${resolucaoFF().takeIf { full && it < 100 }?.let { "0." + (it / 10) } ?: ""}\nJOY=${if (full && joyose()) 1 else 0}\n" +
+            "DESL=\"" + plano.desl.joinToString(" ") + "\"\n" +
+            "PMK=\"" + pmUsar.joinToString(" ") + "\"\n"
         // o script do app fica guardado no celular (só as variáveis acima vão toda vez)
         val est = asset("otm_cfg.sh") + "\n" + asset("otm_aplica.sh")
 
@@ -582,11 +603,17 @@ object Otm {
         if (lines.any { it == "N|1" }) log("• WI-FI: BAIXA LATÊNCIA LIGADA")
         if (lines.any { it == "H|1" }) log("• WI-FI: ALTO DESEMPENHO LIGADO")
         if (cfgOk(out, "system.user_refresh_rate")) log("• XIAOMI: TAXA DA TELA FIXA NO MÁXIMO")
-        val xs = lines.filter { it.startsWith("X|") && it != "X|com.xiaomi.joyose" }
+        val xs = lines.filter { it.startsWith("X|") && it != "X|com.xiaomi.joyose" }.map { it.substring(2) }
+        val ys = lines.filter { it.startsWith("Y|") }.map { it.substring(2) }.distinct()
         if (lines.any { it == "JOY|1" }) log("• XIAOMI: LIMITE DE DESEMPENHO DOS JOGOS (JOYOSE) DESLIGADO ATÉ DESATIVAR — o celular pode esquentar mais")
         if (lines.any { it.startsWith("RS|") }) log("• FREE FIRE: RESOLUÇÃO EM ${resolucaoFF()}% (mais FPS e menos calor) — vale quando abrir o FF de novo")
-        if (xs.isNotEmpty()) log("• XIAOMI: PROPAGANDA E COLETA DE DADOS DESLIGADAS (${xs.size})")
-        else if (full && plano.sdk >= 29) log("• WI-FI: o celular não deixa ligar a baixa latência pelo ADB (normal na maioria)")
+        if (xs.isNotEmpty()) log("• DESLIGADOS ATÉ DESATIVAR (${xs.size}): " + xs.joinToString(", ") { nome(it) })
+        // antes este aviso ficava preso no "else" da propaganda da Xiaomi e aparecia no lugar errado
+        if (ys.isNotEmpty()) log("⚠ O celular não deixou desligar: " + ys.joinToString(", ") { nome(it) } + " (normal no HyperOS; a vigia não fica brigando com eles)")
+        if (full && plano.sdk >= 29 && lines.none { it == "N|1" }) log("• WI-FI: o celular não deixa ligar a baixa latência pelo ADB (normal na maioria)")
+        val pmOk = lines.firstOrNull { it.startsWith("PM|") }?.substringAfter('|')
+        if (pmOk == "1") log("• XIAOMI: MODO DESEMPENHO LIGADO (volta ao desativar)")
+        if (pmOk == "0") log("⚠ XIAOMI: o celular não aceitou ligar o modo desempenho")
         if (full) {
             Prefs.otmVigia = true
             NocryService.sync(Sys.app)
@@ -603,6 +630,26 @@ object Otm {
         }
         log("• Apps fechados nao avisam nada ate voce abrir · PROTEGER APP e OPCOES mudam isso")
         NLog.add("otimizacao", "ativada${if (full) " (FULL)" else ""}: $nC apps fechados")
+        // uma linha com o que o celular aceitou e o que recusou (antes só aparecia na tela e sumia)
+        try {
+            val ok = ArrayList<String>(); val nao = ArrayList<String>()
+            fun marca(v: Boolean?, nomeAjuste: String) { if (v == true) ok.add(nomeAjuste) else if (v == false) nao.add(nomeAjuste) }
+            marca(cfgOk(out, "global.window_animation_scale") && cfgOk(out, "global.animator_duration_scale"), "animações")
+            if (hz >= 90) marca(hzok == "1", "tela $hz Hz")
+            if (full && resolucaoFF() < 100 && plano.sdk >= 33 && games.isNotEmpty()) marca(lines.any { it.startsWith("RS|") }, "resolução ${resolucaoFF()}%")
+            if (lines.any { it.startsWith("G|") }) ok.add("modo jogo")
+            if (lines.any { it == "PH|1" }) ok.add("limite de processos") else if (lines.any { it == "PH|0" }) nao.add("limite de processos")
+            if (full && plano.sdk >= 29) marca(lines.any { it == "N|1" }, "wi-fi baixa latência")
+            if (full) marca(lines.any { it == "H|1" }, "wi-fi alto desempenho")
+            if (pmOk != null) marca(pmOk == "1", "modo desempenho")
+            if (nC > 0 || frio.isNotEmpty()) marca(resV >= resT, "bloqueio dos apps ($resV/$resT)")
+            if (xs.isNotEmpty()) ok.add("desligou ${xs.size} apps")
+            if (ys.isNotEmpty()) nao.add("desligar " + ys.joinToString(", ") { curto(it) })
+            val recusou = lines.filter { it.startsWith("R|") }.map { it.substringAfter('|').substringAfter('.') }.filter { it.isNotEmpty() }.distinct()
+            if (recusou.isNotEmpty()) nao.add("configurações: " + recusou.take(8).joinToString(", "))
+            val ram = if (antes != null && depois != null) " · memória livre ${gb(antes)} → ${gb(depois)} GB" else ""
+            NLog.add("otimizacao", "resultado: funcionou ${ok.joinToString(", ").ifEmpty { "-" }} · recusou ${nao.joinToString(", ").ifEmpty { "nada" }}$ram")
+        } catch (_: Throwable) {}
         NLog.add("otimizacao", "tempo: " + partes.joinToString(" · ") + " (${tempos(out).ifEmpty { "-" }}) · total ${seg(agora() - t0)}")
         return true
     }
@@ -638,6 +685,7 @@ object Otm {
         }
         val reNum = Regex("[0-9-]+")
         val reAl = Regex("[a-z-]+")
+        val pmUsadas = lerLinhas("otm_pm_usado").filter { PM_CHAVE.matches(it) }.toSet()
         val tokens = ArrayList<String>()
         val libera = ArrayList<String>()
         val wlimpa = ArrayList<String>()
@@ -661,7 +709,7 @@ object Otm {
                 "A" -> if (p.size >= 3 && Regex("[A-Za-z0-9._,]*").matches(p[2])) {
                     var k = p[1]
                     if (Regex("[a-z_]+").matches(k)) k = "global.$k"
-                    if (k in CHAVES_OK) anims.add("$k:${p[2]}")
+                    if (k in CHAVES_OK || k in pmUsadas) anims.add("$k:${p[2]}")
                 }
                 "G" -> if (p.size >= 3 && NOME_OK.matches(p[1]) && (p[2] == "standard" || p[2] == "performance" || p[2] == "battery")) gms.add("${p[1]}:${p[2]}")
                 "F" -> if (l == "F|1") fperf = 1
@@ -680,7 +728,8 @@ object Otm {
             "GAMES=\"" + gms.joinToString(" ") + "\"\n" +
             "FPERF=$fperf\nREDELAT=$redeLat\nLOCAL=$local\nHIPERF=$hiPerf\nXLIGA=\"" + xLiga.joinToString(" ") + "\"\n" +
             "DSAVER=$dSaver\nDUIDS=\"" + dUids.joinToString(" ") + "\"\n" +
-            "ORES=\"" + oRes.joinToString(" ") + "\"\n"
+            "ORES=\"" + oRes.joinToString(" ") + "\"\n" +
+            "PMOK=\"" + pmUsadas.joinToString(" ") + "\"\n"
         val est = asset("otm_cfg.sh") + "\n" + asset("otm_desfaz.sh")
         log("DESFAZENDO...")
         desfazFull(log)
@@ -699,6 +748,8 @@ object Otm {
         val t = (v?.getOrNull(2)?.toIntOrNull() ?: 0) + (s?.getOrNull(2)?.toIntOrNull() ?: 0)
         if (ok >= t) {
             f("otm_estado").delete()
+            f("otm_pm_usado").delete()
+            Prefs.gravaNum("otm_pos_boot", 0L)
             statusCache = null
             log("[✓] OTIMIZACAO DESATIVADA!")
             log("• Apps liberados para rodar em segundo plano de novo")
@@ -771,6 +822,69 @@ object Otm {
             gravar("otm_extra", l)
             true
         }
+    }
+
+    // ---------------- MODO DESEMPENHO DA XIAOMI ----------------
+    // A Xiaomi não diz qual configuração o "Modo desempenho" (Bateria) muda. O NOCRY descobre no celular da pessoa:
+    // anota tudo, a pessoa troca pra Desempenho, o NOCRY compara e guarda só o que mudou. O FULL liga e o desativar devolve.
+    private val PM_CHAVE = Regex("(system|secure|global)[.][A-Za-z0-9_.-]{1,80}")
+    private val PM_VALOR = Regex("[A-Za-z0-9_.-]{1,40}")
+    /** o que muda sozinho a toda hora (relógio, brilho, contadores...) e não é o modo desempenho */
+    private val PM_RUIDO = Regex("(bright|time|stamp|count|last|next|boot|uptime|volume|elapsed|session|wifi|bluetooth|bt_|location|alarm|" +
+        "battery_level|usage|interact|token|seq|version|ringer|vibrat|zen|doze|lux|temp|screen_off|dim_|clock|_ms\\b|_id\\b|date|sync|update|notif|" +
+        "lock|call|sim|mobile_data|roaming|airplane|nfc|refresh_rate|animation_scale|animator)", RegexOption.IGNORE_CASE)
+    private const val PM_LER = "for ns in system secure global; do settings list \$ns </dev/null 2>/dev/null | sed \"s/^/\$ns./\"; done; echo @FIM"
+
+    fun pmChaves(): List<String> = lerLinhas("otm_pm").filter { l ->
+        l.contains('=') && PM_CHAVE.matches(l.substringBefore('=')) && PM_VALOR.matches(l.substringAfter('='))
+    }
+    fun pmLigado(): Boolean = pmChaves().isNotEmpty()
+    fun pmAnotado(): Boolean = f("otm_pm_base").exists()
+
+    private fun pmLer(): Map<String, String>? {
+        val r = Adb.exec(PM_LER, 30000)
+        if (!r.out.contains("@FIM")) return null
+        val m = HashMap<String, String>()
+        for (l in r.out.lines()) {
+            val i = l.indexOf('='); if (i <= 0) continue
+            m[l.substring(0, i).trim()] = l.substring(i + 1).trim()
+        }
+        return if (m.size < 30) null else m
+    }
+
+    /** passo 1: anota como está agora (null = deu certo; senão o motivo) */
+    fun pmAnotar(): String? {
+        if (!Adb.connected && !Adb.ensure(Sys.app)) return "Conecte o ADB primeiro (CONEXÃO)"
+        val m = pmLer() ?: return "Não consegui ler as configurações do celular. Tente de novo."
+        gravar("otm_pm_base", m.map { "${it.key}=${it.value}" })
+        NLog.add("otimizacao", "modo desempenho: anotei ${m.size} configurações, esperando a pessoa trocar pra Desempenho")
+        return null
+    }
+
+    /** passo 2: compara com o que foi anotado. first = aprendeu */
+    fun pmConferir(): Pair<Boolean, String> {
+        if (!Adb.connected && !Adb.ensure(Sys.app)) return false to "Conecte o ADB primeiro (CONEXÃO)."
+        val base = HashMap<String, String>()
+        for (l in lerLinhas("otm_pm_base")) { val i = l.indexOf('='); if (i > 0) base[l.substring(0, i)] = l.substring(i + 1) }
+        if (base.isEmpty()) return false to "Toque em ensinar de novo."
+        val agora = pmLer() ?: return false to "Não consegui ler as configurações do celular. Tente de novo."
+        val mudou = agora.filter { (k, v) ->
+            base[k] != v && PM_CHAVE.matches(k) && PM_VALOR.matches(v) && !PM_RUIDO.containsMatchIn(k) && k !in CHAVES_OK
+        }
+        NLog.add("otimizacao", "modo desempenho: mudou " + mudou.entries.joinToString(", ") { "${it.key} ${base[it.key] ?: "nada"} → ${it.value}" }.ifEmpty { "nada" })
+        if (mudou.isEmpty()) return false to "Não mudou nada que eu consiga usar. Confira se trocou de Equilibrado pra Desempenho e toque pra conferir de novo."
+        if (mudou.size > 6) {
+            f("otm_pm_base").delete()
+            return false to "Mudou coisa demais (${mudou.size}). Toque em ensinar de novo e, entre anotar e conferir, só troque o modo."
+        }
+        gravar("otm_pm", mudou.map { "${it.key}=${it.value}" })
+        f("otm_pm_base").delete()
+        return true to "Aprendi! O FULL agora liga o modo desempenho sozinho e o desativar volta como era.\n\nPode voltar a Bateria pro Equilibrado."
+    }
+
+    fun pmEsquecer() {
+        f("otm_pm").delete(); f("otm_pm_base").delete()
+        NLog.add("otimizacao", "modo desempenho: esquecido")
     }
 
     // ---------------- LIMPAR CACHE / COMPILAR TODOS ----------------
@@ -917,24 +1031,88 @@ object OtmAuto {
 /**
  * Vigia do FULL: com a otimização FULL ativa e o FF aberto na tela, a cada ~20 s fecha de novo os apps
  * congelados que voltaram sozinhos (notificação, alarme do próprio app...). Chamado pelo serviço a cada 3 s.
+ * - App que volta pela 2ª vez fica quieto até sair do FF: o celular reabre ele na hora, e ficar fechando
+ *   e reabrindo no meio da partida só gastava o celular (câmera, app do Google...).
+ * - Apps de mensagem não são fechados de novo: fecham só uma vez ao ativar (cada mensagem reabria o WhatsApp
+ *   e a vigia fechava, aí a pessoa não recebia e o celular trabalhava à toa).
+ * - Confere tudo de uma vez só (antes era um app por vez).
  */
 object OtmVigia {
     private var ciclo = 0
     private val PKG = Regex("[A-Za-z0-9_]+([.][A-Za-z0-9_]+)+")
+    private val voltas = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val quietos: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    @Volatile private var foraDesde = 0L
 
-    fun tick() {
+    /** começa de novo (nova ativação ou saiu do FF) */
+    fun zera() { voltas.clear(); quietos.clear(); foraDesde = 0L }
+
+    fun tick() {      // só o serviço chama (uma linha só)
         if (!Prefs.otmVigia) return
         if (++ciclo % 7 != 0) return
         if (!Adb.connected) return
-        val pkgs = Otm.estado().filter { it.startsWith("E|") }.mapNotNull { it.split('|').getOrNull(1) }.filter { PKG.matches(it) }.distinct()
+        val msg = Otm.MSG_APPS.split(' ').toSet()
+        val pkgs = Otm.estado().filter { it.startsWith("E|") }.mapNotNull { it.split('|').getOrNull(1) }
+            .filter { PKG.matches(it) && it !in msg && it !in quietos }.distinct()
         if (pkgs.isEmpty()) return
+        val fecha = pkgs.filter { (voltas[it] ?: 0) == 0 }
+        val olha = pkgs.filter { (voltas[it] ?: 0) >= 1 }
         val script = "fg=\$(" + OtmAuto.SONDA + "); [ \"\$fg\" = FG ] || { echo FORA; exit 0; }; " +
-            "psl=\$(ps -A -o NAME </dev/null 2>/dev/null); " +
-            "for p in " + pkgs.joinToString(" ") + "; do echo \"\$psl\" | grep -qE \"^\$p(:.*)?\\\$\" && " +
-            "{ am force-stop \"\$p\" </dev/null >/dev/null 2>&1; echo \"K|\$p\"; }; done; echo FIM"
+            "K=\" " + fecha.joinToString(" ") + " \"; W=\" " + olha.joinToString(" ") + " \"; S=\" \"; " +
+            "ps -A -o NAME </dev/null 2>/dev/null | while read n; do n=\${n%%:*}; " +
+            "case \"\$S\" in *\" \$n \"*) continue ;; esac; " +
+            "case \"\$K\" in *\" \$n \"*) S=\"\$S\$n \"; am force-stop \"\$n\" </dev/null >/dev/null 2>&1; echo \"K|\$n\" ;; esac; " +
+            "case \"\$W\" in *\" \$n \"*) S=\"\$S\$n \"; echo \"Q|\$n\" ;; esac; " +
+            "done; echo FIM"
         val r = Adb.exec(script, 15000)
-        val fechou = r.out.lines().filter { it.startsWith("K|") }.map { Otm.nome(it.substring(2)) }
-        if (fechou.isNotEmpty()) NLog.add("otm-vigia", "voltaram e fechei de novo: " + fechou.joinToString(", "))
+        val linhas = r.out.lines().map { it.trim() }
+        if (linhas.any { it == "FORA" }) {
+            // saiu do FF: depois de 1 minuto fora, a próxima partida começa do zero
+            val agora = android.os.SystemClock.elapsedRealtime()
+            if (foraDesde == 0L) foraDesde = agora
+            else if (agora - foraDesde > 60_000 && (voltas.isNotEmpty() || quietos.isNotEmpty())) zera()
+            return
+        }
+        foraDesde = 0L
+        val fechou = linhas.filter { it.startsWith("K|") }.map { it.substring(2) }
+        val quieto = linhas.filter { it.startsWith("Q|") }.map { it.substring(2) }
+        for (p in fechou) voltas[p] = (voltas[p] ?: 0) + 1
+        quietos.addAll(quieto)
+        if (fechou.isNotEmpty()) NLog.add("otm-vigia", "voltaram e fechei de novo: " + fechou.joinToString(", ") { Otm.nome(it) })
+        if (quieto.isNotEmpty()) NLog.add("otm-vigia", "voltaram de novo, deixei quietos até sair do FF (o celular reabre sozinho): " + quieto.joinToString(", ") { Otm.nome(it) })
+    }
+}
+
+/**
+ * O celular reiniciou com a otimização ligada: assim que o ADB conectar, devolve tudo como era
+ * (inclusive os apps que o FULL deixou desligados). Chamado pelo serviço a cada 3 s.
+ */
+object OtmPosBoot {
+    @Volatile private var rodando = false
+    private var tentativas = 0
+    private var ultima = 0L
+
+    fun marcar() {
+        if (Otm.estado().isEmpty()) return
+        Prefs.gravaNum("otm_pos_boot", 1L)
+        NLog.add("otimizacao", "o celular reiniciou com a otimização ligada: devolvo tudo quando o ADB conectar")
+    }
+
+    fun tick() {
+        if (rodando || Prefs.lerNum("otm_pos_boot", 0L) != 1L || !Adb.connected) return
+        if (Otm.estado().isEmpty()) { Prefs.gravaNum("otm_pos_boot", 0L); return }
+        val agora = android.os.SystemClock.elapsedRealtime()
+        if (tentativas >= 5 || (ultima != 0L && agora - ultima < 60_000)) return
+        ultima = agora; tentativas++; rodando = true
+        Bg.io {
+            try {
+                val ok = try { Otm.desativar { } } catch (_: Throwable) { false }
+                if (ok) {
+                    Prefs.otmAutoMarca = false
+                    NLog.add("otimizacao", "depois do reinício: devolvi tudo como era (os apps desligados voltaram)")
+                } else NLog.add("otimizacao", "depois do reinício: não consegui devolver tudo agora, tento de novo em 1 min")
+            } finally { rodando = false }
+        }
     }
 }
 

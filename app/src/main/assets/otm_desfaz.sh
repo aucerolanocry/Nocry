@@ -52,7 +52,7 @@ f_anim() {
   a="$1"; k=${a%%:*}; val=${a#*:}; ns=${k%%.*}; key=${k#*.}
   case "$k" in
     global.window_animation_scale|global.transition_animation_scale|global.animator_duration_scale|system.peak_refresh_rate|system.min_refresh_rate|global.captive_portal_detection_enabled|global.sem_enhanced_cpu_responsiveness|global.adaptive_battery_management_enabled|global.low_power|global.ble_scan_always_enabled|global.wifi_scan_always_enabled|global.wifi_networks_available_notification_on|global.heads_up_notifications_enabled|global.location_background_throttle_interval_ms|system.haptic_feedback_enabled|system.show_touches|system.pointer_location|system.sound_effects_enabled|global.updatable_driver_production_opt_in_apps|system.user_refresh_rate|global.notification_bubbles|secure.spell_checker_enabled|global.network_recommendations_enabled|global.tcp_default_init_rwnd|dc.max_cached_processes|global.disable_window_blurs|global.automatic_power_save_mode|global.cached_apps_freezer|global.settings_enable_monitor_phantom_procs|dc.max_phantom_processes) ;;
-    *) return ;;
+    *) case " $PMOK " in *" $k "*) ;; *) return ;; esac ;;      # modo desempenho da Xiaomi: as chaves que o NOCRY descobriu
   esac
   if [ "$ns" = dc ]; then      # flag do sistema (Android 12): device_config, nao settings
     case "$val" in null|"") cmd device_config delete activity_manager $key </dev/null >/dev/null 2>&1; want=null ;; *) cmd device_config put activity_manager $key $val </dev/null >/dev/null 2>&1; want=$val ;; esac
@@ -93,5 +93,5 @@ tm conferir
 echo "V|$v|$t"
 echo "S|$sv|$st"
 # o que ainda roda pendurado neste script (se o celular segurar a conversa depois do FIM, o app mostra no log)
-ps -A -o ppid=,comm= </dev/null 2>/dev/null | while read pp nm; do [ "$pp" = "$$" ] && case "$nm" in ps|sh|mksh|toybox) ;; *) echo "R|$nm" ;; esac; done
+ps -A -o ppid=,comm= </dev/null 2>/dev/null | while read pp nm; do [ "$pp" = "$$" ] && case "$nm" in ps|sh|mksh|toybox) ;; *) echo "P|$nm" ;; esac; done
 echo FIM

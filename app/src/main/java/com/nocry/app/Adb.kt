@@ -412,7 +412,7 @@ object Adb {
         if (t.isAlive) t.join(500)
         val out = synchronized(all) { all.toString() }
         if (segurou) {
-            val resto = out.lines().filter { it.startsWith("R|") }.map { it.removePrefix("R|") }.distinct().take(8)
+            val resto = out.lines().filter { it.startsWith("P|") }.map { it.removePrefix("P|") }.distinct().take(8)
             NLog.add("adb", "o celular segurou a conversa depois do fim; parei de esperar" + if (resto.isNotEmpty()) " (ainda rodando: ${resto.joinToString(", ")})" else "")
         }
         return Res(done, out)

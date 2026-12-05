@@ -291,6 +291,7 @@ class NocryService : Service() {
                     if (Adb.connected) SegundoPlano.garantePeloAdb()
                     if (Prefs.otmAuto) OtmAuto.tick(this)
                     if (Prefs.otmVigia) OtmVigia.tick()
+                    OtmPosBoot.tick()
                     if (n % 10 == 5) Sys.vigiaAcessibilidade("serviço")
                 } catch (t: Throwable) {
                     // o bypass/otimização foi desligado enquanto este ciclo esperava o ADB: a espera é cortada de propósito, não é erro
@@ -382,7 +383,11 @@ class BootReceiver : BroadcastReceiver() {
             if (Prefs.precisaServico() && License.valid()) NocryService.sync(context)
             InstalaService.retoma(context)
             // depois de reiniciar a depuracao sem fio volta desligada: religa sozinho
-            if (intent.action == Intent.ACTION_BOOT_COMPLETED) AdbAuto.religar(context, "celular ligou")
+            if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+                OtmPosBoot.marcar()      // reiniciou com a otimização ligada: devolve tudo quando o ADB voltar
+                if (Prefs.precisaServico() && License.valid()) NocryService.sync(context)
+                AdbAuto.religar(context, "celular ligou")
+            }
         } catch (t: Throwable) {
             NLog.add("boot", "erro: $t")
         }

@@ -15,16 +15,37 @@ setg() {      # ns chave valor: guarda o de antes (A|), muda e CONFERE lendo de 
 tm inicio
 echo "MEM_ANTES=$(mem)"
 pd_ini
+NL='
+'
+BKF=""      # o "balde" de todos os apps de uma vez só (antes: um comando por app)
+if [ "$SDK" -ge 28 ] && [ -n "$PD" ]; then
+  $AM get-standby-bucket </dev/null 2>/dev/null > "$PD/bk"
+  grep -q ': [0-9]' "$PD/bk" 2>/dev/null && BKF="$PD/bk"
+fi
+OPM=""
+opde() {      # $1 = tudo que o "appops get" do app respondeu, $2 = operacao -> OPM (sem perguntar de novo pro celular)
+  case "$1" in
+    *"$2: "*) OPM=${1#*"$2: "}; OPM=${OPM%%[;$NL ]*} ;;
+    *) OPM=allow ;;      # nao aparece = padrao do sistema
+  esac
+  case "$OPM" in allow|ignore|deny|default|foreground) ;; *) OPM=allow ;; esac
+}
 work() {      # $2 = 0: o app esta parado, so congela (sem force-stop)
   p="$1"
   if [ "$SDK" -ge 26 ]; then
-    b=$($AM get-standby-bucket "$p" </dev/null 2>/dev/null | tr -dc '0-9')
-    o1=$(op "$p" RUN_IN_BACKGROUND); o2=$(op "$p" RUN_ANY_IN_BACKGROUND)
+    if [ -n "$BKF" ]; then b=$(grep -m 1 "^$p: " "$BKF" 2>/dev/null); b=${b##*: }
+    else b=$($AM get-standby-bucket "$p" </dev/null 2>/dev/null); fi
+    case "$b" in ''|*[!0-9]*) b="" ;; esac
+    ops=$($AO get "$p" </dev/null 2>/dev/null)      # as duas operacoes numa pergunta so (antes eram duas)
+    opde "$ops" RUN_IN_BACKGROUND; o1=$OPM
+    opde "$ops" RUN_ANY_IN_BACKGROUND; o2=$OPM
     echo "E|$p|${b:--}|${o1:--}|${o2:--}"
     $AO set "$p" RUN_IN_BACKGROUND ignore </dev/null >/dev/null 2>&1
     $AO set "$p" RUN_ANY_IN_BACKGROUND ignore </dev/null >/dev/null 2>&1
-    [ "$SDK" -ge 28 ] && $AM set-standby-bucket "$p" $BK </dev/null >/dev/null 2>&1
-    [ -n "$PD" ] && [ "$(op "$p" $OPV)" = ignore ] && echo 1 >> "$PD/ok"      # ja confere aqui, junto (antes era um por um no final)
+    if [ "$SDK" -ge 28 ]; then
+      if [ -n "$BKF" ]; then echo "$p" >> "$PD/bkset"      # todos mudam juntos no final, num comando so
+      else $AM set-standby-bucket "$p" $BK </dev/null >/dev/null 2>&1; fi
+    fi
   fi
   [ "${2:-1}" = 0 ] && return
   $AM force-stop "$p" </dev/null >/dev/null 2>&1
@@ -88,14 +109,24 @@ f_hi() {      # Wi-Fi em alto desempenho (so se o celular aceitar)
   r=$(cmd wifi force-hi-perf-mode enabled </dev/null 2>&1)
   case "$r" in *nknown*|*xception*|*rror*|*nvalid*|*"Can't find"*|*ermission*|*ailure*|*"not allowed"*|*"does not have"*|*rivileg*|*"Failed transaction"*) ;; *) echo "H|1" ;; esac
 }
-f_xads() {      # propaganda e coleta de dados da Xiaomi: desligadas ate desativar
+f_desl() {      # FULL: apps que voltam sozinhos e nao fazem falta no jogo ficam DESLIGADOS ate desativar (so os da lista segura)
   dis=$(pm list packages -d </dev/null 2>/dev/null)
-  for p in com.miui.msa.global com.miui.systemAdSolution com.miui.analytics; do
+  for p in $DESL; do
     pm path "$p" </dev/null >/dev/null 2>&1 || continue
-    echo "$dis" | grep -q "^package:$p\$" && continue
-    pm disable-user --user 0 "$p" </dev/null >/dev/null 2>&1
-    pm list packages -d </dev/null 2>/dev/null | grep -q "^package:$p\$" && echo "X|$p"
+    case "$NL$dis$NL" in *"${NL}package:$p$NL"*) continue ;; esac      # ja estava desligado: nao mexe (e nao liga depois)
+    par pm disable-user --user 0 "$p" </dev/null >/dev/null 2>&1
+    echo "$p" >> "$PD/desl"
   done
+  wait
+  dis=$(pm list packages -d </dev/null 2>/dev/null)
+  [ -s "$PD/desl" ] && while read p; do
+    case "$NL$dis$NL" in *"${NL}package:$p$NL"*) echo "X|$p" ;; *) echo "Y|$p" ;; esac      # Y = o celular nao deixou desligar
+  done < "$PD/desl"
+}
+f_pm() {      # Xiaomi: modo desempenho (as chaves que o NOCRY descobriu no seu celular). Volta ao desativar
+  ok=1
+  for kv in $PMK; do k=${kv%%=*}; v=${kv#*=}; ns=${k%%.*}; key=${k#*.}; setg "$ns" "$key" "$v" || ok=0; done
+  echo "PM|$ok"
 }
 f_net() {      # economia de dados: em 2o plano so o FF e o NOCRY
   case "$(cmd netpolicy get restrict-background </dev/null 2>/dev/null)" in
@@ -157,7 +188,8 @@ if [ "${FULL:-0}" = 1 ]; then      # FULL: tudo que e real e volta ao desativar 
   par setg global tcp_default_init_rwnd 60               # conexoes comecam mais rapido (atualizacao/download do jogo)
   if [ "$SDK" -ge 30 ]; then par f_mc; par f_loc; fi
   par f_hi
-  [ -n "$XIAOMI" ] && par f_xads
+  [ -n "$DESL" ] && [ -n "$PD" ] && par f_desl
+  [ -n "$PMK" ] && par f_pm
   par f_net
   [ "$SDK" -ge 29 ] && par f_lat
 fi
@@ -197,19 +229,23 @@ for p in $FRIO; do      # FULL: instalados que estao parados
   n=$((n+1)); [ $((n % 8)) -eq 0 ] && wait
 done
 wait
+if [ -n "$BKF" ] && [ -s "$PD/bkset" ]; then      # standby de todos de uma vez; se o celular nao aceitar assim, um por um como antes
+  args=""; while read p; do args="$args $p $BK"; done < "$PD/bkset"
+  r=$($AM set-standby-bucket $args </dev/null 2>&1); rc=$?
+  case "$rc$r" in 0) ;; *) while read p; do $AM set-standby-bucket "$p" $BK </dev/null >/dev/null 2>&1; done < "$PD/bkset" ;; esac
+fi
 tm apps
 $AM kill-all </dev/null >/dev/null 2>&1      # mata o que sobrou em cache (so o que o sistema considera seguro)
 sleep 1
 psl=$(ps -A -o NAME </dev/null 2>/dev/null || ps -A </dev/null 2>/dev/null || ps </dev/null)
 v=0; t=0; vivos=0
-if [ -n "$PD" ]; then      # cada app ja conferiu na hora de fechar
-  for p in $PKGS $FRIO; do t=$((t+1)); done
-  v=$(grep -c 1 "$PD/ok" 2>/dev/null); v=$((${v:-0}+0))
-else
-  for p in $PKGS $FRIO; do
-    t=$((t+1))
-    [ "$SDK" -ge 26 ] && [ "$(op "$p" $OPV)" = ignore ] && v=$((v+1))
-  done
+for p in $PKGS $FRIO; do t=$((t+1)); done
+if [ "$SDK" -ge 26 ] && [ "$t" -gt 0 ]; then
+  q=$($AO query-op $OPV ignore </dev/null 2>/dev/null)      # quem ficou bloqueado, todos numa pergunta so
+  for p in $PKGS $FRIO; do case "$NL$q$NL" in *"$NL$p$NL"*) v=$((v+1)) ;; esac; done
+  if [ "$v" -eq 0 ]; then      # o celular nao respondeu assim: confere um por um, como antes
+    for p in $PKGS $FRIO; do [ "$(op "$p" $OPV)" = ignore ] && v=$((v+1)); done
+  fi
 fi
 for p in $PKGS; do
   echo "$psl" | grep -qE "(^|[[:space:]])$p(:[A-Za-z0-9_.]+)?\$" && vivos=$((vivos+1))
@@ -219,5 +255,5 @@ echo "MEM_DEPOIS=$(mem)"
 pd_fim
 tm conferir
 # o que ainda roda pendurado neste script (se o celular segurar a conversa depois do FIM, o app mostra no log)
-ps -A -o ppid=,comm= </dev/null 2>/dev/null | while read pp nm; do [ "$pp" = "$$" ] && case "$nm" in ps|sh|mksh|toybox) ;; *) echo "R|$nm" ;; esac; done
+ps -A -o ppid=,comm= </dev/null 2>/dev/null | while read pp nm; do [ "$pp" = "$$" ] && case "$nm" in ps|sh|mksh|toybox) ;; *) echo "P|$nm" ;; esac; done
 echo FIM
