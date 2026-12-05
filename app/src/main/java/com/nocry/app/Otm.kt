@@ -400,6 +400,7 @@ object Otm {
 
     private fun guarda(out: String) {
         val e = estado().toMutableList()
+        val pmUsadas = lerLinhas("otm_pm_usado").toSet()      // modo desempenho da Xiaomi: o valor de antes também fica guardado
         fun tem(prefixo: String) = e.any { it.startsWith(prefixo) }
         for (l in out.lines()) {
             val p = l.split('|')
@@ -414,7 +415,7 @@ object Otm {
                 "X" -> if (PKG_OK.matches(p[1]) && !e.contains(l)) e.add(l)
                 "D" -> if ((p[1] == "ON" || p[1].all { it.isDigit() }) && !e.contains(l)) e.add(l)
                 "G" -> if (p.size == 3 && NOME_OK.matches(p[1]) && (p[2] == "standard" || p[2] == "performance" || p[2] == "battery") && !tem("G|${p[1]}|")) e.add(l)
-                "A" -> if (p.size >= 3 && p[1] in CHAVES_OK && !tem("A|${p[1]}|")) e.add(l)
+                "A" -> if (p.size >= 3 && (p[1] in CHAVES_OK || p[1] in pmUsadas) && !tem("A|${p[1]}|")) e.add(l)
                 "O" -> if (p.size == 3 && PKG_OK.matches(p[1]) && RES_OK.matches(p[2]) && !tem("O|${p[1]}|")) e.add(l)
             }
         }
