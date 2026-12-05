@@ -251,7 +251,8 @@ v=0; t=0; vivos=0
 for p in $PKGS $FRIO; do t=$((t+1)); done
 if [ "$SDK" -ge 26 ] && [ "$t" -gt 0 ]; then
   q=$($AO query-op $OPV ignore </dev/null 2>/dev/null)      # quem ficou bloqueado, todos numa pergunta so
-  for p in $PKGS $FRIO; do case "$NL$q$NL" in *"$NL$p$NL"*) v=$((v+1)) ;; esac; done
+  nv=0
+  for p in $PKGS $FRIO; do case "$NL$q$NL" in *"$NL$p$NL"*) v=$((v+1)) ;; *) nv=$((nv+1)); [ "$nv" -le 6 ] && echo "VN|$p" ;; esac; done      # VN = nao ficou bloqueado
   if [ "$v" -eq 0 ]; then      # o celular nao respondeu assim: confere um por um, como antes
     for p in $PKGS $FRIO; do [ "$(op "$p" $OPV)" = ignore ] && v=$((v+1)); done
   fi

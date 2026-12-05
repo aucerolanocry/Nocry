@@ -320,8 +320,17 @@ object Adb {
      */
     private fun gravarDeUmaVez(arq: String, b64: String): Boolean {
         val dados = b64.toByteArray(Charsets.US_ASCII)
-        val s = open("head -c ${dados.size} > $arq && echo GRAVOU") ?: return false
+        val agora = { android.os.SystemClock.elapsedRealtime() }
+        val t0 = agora()
+        // cada parte medida: se demorar ou falhar, o log diz onde (o 1.0.170 ainda levou 8,3 s no envio)
+        fun anota(ok: Boolean, oQue: String) {
+            if (!ok || agora() - t0 > 2500) NLog.add("adb", "envio de uma vez ${dados.size / 1024} KB: " + (if (ok) "ok" else "não deu, mandei em pedaços") + " · $oQue")
+        }
+        val s = open("head -c ${dados.size} > $arq && echo GRAVOU")
+        if (s == null) { anota(false, "não abriu a conversa (${lastError.take(60)})"); return false }
+        val tAbriu = agora()
         val buf = ByteArrayOutputStream()
+        var erroLer = ""
         val leitor = Thread {
             try {
                 val ins = s.openInputStream()
@@ -332,11 +341,12 @@ object Adb {
                     val tem = synchronized(buf) { buf.write(b, 0, n); buf.toString("UTF-8").contains("GRAVOU") }
                     if (tem) break
                 }
-            } catch (_: Throwable) {}
+            } catch (t: Throwable) { erroLer = (t.message ?: t.javaClass.simpleName).take(60) }
         }
         leitor.isDaemon = true
         leitor.start()
         var escreveu = false
+        var erroEscrever = ""
         val escritor = Thread {
             try {
                 // um pacote de no máximo 4 KB por vez: cada um espera o "pode mandar" do celular (mandar tudo junto derruba a conexão)
@@ -345,17 +355,27 @@ object Adb {
                 while (i < dados.size) { val n = minOf(4096, dados.size - i); os.write(dados, i, n); i += n }
                 os.flush()
                 escreveu = true
-            } catch (_: Throwable) {}
+            } catch (t: Throwable) { erroEscrever = (t.message ?: t.javaClass.simpleName).take(60) }
         }
         escritor.isDaemon = true
         escritor.start()
         escritor.join(20000)
+        val tEscreveu = agora()
         leitor.join(if (escreveu) 15000 else 100)
+        val tResposta = agora()
         try { s.close() } catch (_: Throwable) {}
-        val ok = escreveu && synchronized(buf) { buf.toString("UTF-8") }.contains("GRAVOU")
-        if (!ok) return false
+        val resposta = synchronized(buf) { buf.toString("UTF-8") }
+        val tempos = "abrir ${tAbriu - t0} ms · mandar ${tEscreveu - tAbriu} ms · resposta ${tResposta - tEscreveu} ms"
+        if (!escreveu) { anota(false, "parou ao mandar (${erroEscrever.ifEmpty { "demorou demais" }}) · $tempos"); return false }
+        if (!resposta.contains("GRAVOU")) {
+            anota(false, "o celular não confirmou (${resposta.trim().take(60).ifEmpty { erroLer.ifEmpty { "sem resposta" } }}) · $tempos")
+            return false
+        }
         // confere o tamanho do que chegou (se faltou algo, manda pelo jeito antigo)
-        return execAgora("[ \"\$(wc -c < $arq 2>/dev/null)\" -eq ${dados.size} ] 2>/dev/null && echo GRAVOU", 6000).out.contains("GRAVOU")
+        val tam = execAgora("wc -c < $arq 2>/dev/null", 6000).out.trim()
+        if (tam != dados.size.toString()) { anota(false, "chegou $tam de ${dados.size} · $tempos"); return false }
+        anota(true, tempos)
+        return true
     }
 
     private fun gravarScript0(script: String): String? {

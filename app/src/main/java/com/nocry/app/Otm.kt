@@ -581,9 +581,12 @@ object Otm {
         if (lines.any { it == "F|1" }) log("• CPU/GPU: NIVEL FIXO (estavel, nao mais forte)")
         if (lines.any { it == "SEM|1" }) log("• SAMSUNG: RESPOSTA DA CPU NO MAXIMO")
         if ((nC > 0 || frio.isNotEmpty()) && resV < resT && !nivel.startsWith("SO FECHA")) {
-            log("⚠ $resV de $resT: o celular so aceitou o bloqueio em $resV (os outros so foram fechados)")
+            val semBloqueio = lines.filter { it.startsWith("VN|") }.map { curto(it.substring(3)) }
+            log("⚠ $resV de $resT: o celular so aceitou o bloqueio em $resV (os outros so foram fechados)" +
+                if (resV > 0 && semBloqueio.isNotEmpty()) ": " + semBloqueio.joinToString(", ") else "")
+            // a dica da Xiaomi só quando quase nada bloqueou (1 ou 2 de fora é o próprio app recusando, não a configuração)
             val pf = plano.perfil()
-            if (pf.startsWith("XIAOMI") || pf.startsWith("REDMI") || pf.startsWith("POCO"))
+            if (resV * 2 < resT && (pf.startsWith("XIAOMI") || pf.startsWith("REDMI") || pf.startsWith("POCO")))
                 log("    Xiaomi/POCO: ligue \"Depuracao USB (Configuracoes de seguranca)\" nas Opcoes do desenvolvedor")
         }
         if (resVivos > 0) log("⚠ $resVivos app(s) o sistema reabriu na hora")
@@ -651,7 +654,8 @@ object Otm {
             if (full && plano.sdk >= 29) marca(lines.any { it == "N|1" }, "wi-fi baixa latência")
             if (full) marca(lines.any { it == "H|1" }, "wi-fi alto desempenho")
             if (pmOk != null) marca(pmOk == "1", "modo desempenho")
-            if (nC > 0 || frio.isNotEmpty()) marca(resV >= resT, "bloqueio dos apps ($resV/$resT)")
+            if (nC > 0 || frio.isNotEmpty()) marca(resV >= resT, "bloqueio dos apps ($resV/$resT)" +
+                lines.filter { it.startsWith("VN|") }.map { curto(it.substring(3)) }.takeIf { resV < resT && it.isNotEmpty() }?.let { " sem: " + it.joinToString(", ") }.orEmpty())
             if (xs.isNotEmpty()) ok.add("desligou ${xs.size} apps")
             if (ys.isNotEmpty()) nao.add("desligar " + ys.joinToString(", ") { curto(it) })
             val recusou = lines.filter { it.startsWith("R|") }.map { it.substringAfter('|').substringAfter('.') }.filter { it.isNotEmpty() }.distinct()
