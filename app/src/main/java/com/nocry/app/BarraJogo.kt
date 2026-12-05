@@ -69,6 +69,7 @@ object BarraJogo {
         somaPing = 0; nPing = 0; maxPing = 0
         camada = null; uidJogo = null; ipJogo = null
         synchronized(avisado) { avisado.clear() }
+        camadasRuins.clear()
     }
 
     /** média e mínimo de FPS, média e pico de ping da partida (−1 = não mediu) */
@@ -169,14 +170,26 @@ object BarraJogo {
         (i?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
     } catch (_: Throwable) { 0f }
 
+    /** camadas do FF que não deram os tempos nesta partida (tenta as outras) */
+    private val camadasRuins = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val reCamada = Regex("^RequestedLayerState\\{(.+?#[0-9]+)(?=[ }])")
+    /** o nome da camada como o "--latency" entende (tira o "RequestedLayerState{...}" do Android 15/16) */
+    private fun nomeCamada(linha: String): String {
+        val t = linha.trim()
+        return reCamada.find(t)?.groupValues?.get(1) ?: t
+    }
+
     /** quadros que o FF mostrou no último segundo, pela lista de tempos do SurfaceFlinger */
     private fun medeFps(): Int? {
         var l = camada
         if (l == null) {
             val r = Adb.exec("dumpsys SurfaceFlinger --list </dev/null", 4000).out
-            val cands = r.lines().map { it.trim() }.filter { it.contains(pacote) }
-            l = cands.firstOrNull { it.startsWith("SurfaceView") && it.contains("BLAST") }
-                ?: cands.firstOrNull { it.startsWith("SurfaceView") }
+            // Android 15/16 lista como "RequestedLayerState{<nome>#<n> parentId=...}": o --latency quer só o <nome>#<n>
+            // (antes ia a linha inteira e o celular não dava os tempos: "o celular não deu os tempos da camada", log de 04/12)
+            val cands = r.lines().map { nomeCamada(it) }.filter { it.contains(pacote) && it !in camadasRuins }
+            fun boa(n: String) = n.contains("SurfaceView") && !n.startsWith("Background for") && !n.startsWith("Bounds for")
+            l = cands.firstOrNull { boa(it) && it.contains("BLAST") }
+                ?: cands.firstOrNull { boa(it) }
                 ?: cands.lastOrNull()
             if (l == null) {
                 logUmaVez("sem-camada", "FPS: não achei o FF na lista da tela (${r.lines().size} linhas, ${if (r.isBlank()) "resposta vazia" else "nenhuma com $pacote"})")
@@ -191,6 +204,7 @@ object BarraJogo {
         val tempos = coluna(1).takeIf { it.size >= 2 } ?: coluna(0)      // alguns aparelhos não preenchem a 2ª coluna
         if (tempos.size < 2) {      // camada mudou (troca de tela do jogo): procura de novo
             logUmaVez("sem-tempos", "FPS: o celular não deu os tempos da camada ${l.take(90)} (${out.lines().size} linhas)")
+            if (camadasRuins.size < 40) camadasRuins.add(l)      // na próxima, tenta outra camada do FF
             camada = null; return null
         }
         logUmaVez("mediu", "FPS medindo pela camada ${l.take(90)}")

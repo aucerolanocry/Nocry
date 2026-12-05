@@ -314,11 +314,60 @@ object Adb {
         try { return gravarScript0(script) } finally { ultimoEnvioMs = android.os.SystemClock.elapsedRealtime() - t0 }
     }
 
+    /**
+     * manda o texto inteiro numa conversa só: o celular lê exatamente [b64].length letras e grava.
+     * Antes ia um pedaço por conversa (~2 s cada no HyperOS: "envio 16,5s" no log de 05/12).
+     */
+    private fun gravarDeUmaVez(arq: String, b64: String): Boolean {
+        val dados = b64.toByteArray(Charsets.US_ASCII)
+        val s = open("head -c ${dados.size} > $arq && echo GRAVOU") ?: return false
+        val buf = ByteArrayOutputStream()
+        val leitor = Thread {
+            try {
+                val ins = s.openInputStream()
+                val b = ByteArray(1024)
+                while (true) {
+                    val n = ins.read(b)
+                    if (n < 0) break
+                    val tem = synchronized(buf) { buf.write(b, 0, n); buf.toString("UTF-8").contains("GRAVOU") }
+                    if (tem) break
+                }
+            } catch (_: Throwable) {}
+        }
+        leitor.isDaemon = true
+        leitor.start()
+        var escreveu = false
+        val escritor = Thread {
+            try {
+                // um pacote de no máximo 4 KB por vez: cada um espera o "pode mandar" do celular (mandar tudo junto derruba a conexão)
+                val os = s.openOutputStream()
+                var i = 0
+                while (i < dados.size) { val n = minOf(4096, dados.size - i); os.write(dados, i, n); i += n }
+                os.flush()
+                escreveu = true
+            } catch (_: Throwable) {}
+        }
+        escritor.isDaemon = true
+        escritor.start()
+        escritor.join(20000)
+        leitor.join(if (escreveu) 15000 else 100)
+        try { s.close() } catch (_: Throwable) {}
+        val ok = escreveu && synchronized(buf) { buf.toString("UTF-8") }.contains("GRAVOU")
+        if (!ok) return false
+        // confere o tamanho do que chegou (se faltou algo, manda pelo jeito antigo)
+        return execAgora("[ \"\$(wc -c < $arq 2>/dev/null)\" -eq ${dados.size} ] 2>/dev/null && echo GRAVOU", 6000).out.contains("GRAVOU")
+    }
+
     private fun gravarScript0(script: String): String? {
         val nome = "/data/local/tmp/.nocry_" + System.nanoTime() + ".sh"
-        val b64 = android.util.Base64.encodeToString(soAscii(script).toByteArray(Charsets.US_ASCII), android.util.Base64.NO_WRAP)
-        if (!execAgora("rm -f $nome.b64; : > $nome.b64 && echo GRAVOU", 8000).out.contains("GRAVOU")) return null
-        for (pedaco in b64.chunked(2400)) {
+        val bytes = soAscii(script).toByteArray(Charsets.US_ASCII)
+        val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        // no jeito rápido vai em linhas de 76 letras: funciona mesmo se o celular tratar a conversa como "terminal"
+        val rapido = b64.length > 2400 && try { gravarDeUmaVez("$nome.b64", android.util.Base64.encodeToString(bytes, android.util.Base64.DEFAULT)) } catch (_: Throwable) { false }
+        if (!rapido) {
+            if (!execAgora("rm -f $nome.b64; : > $nome.b64 && echo GRAVOU", 8000).out.contains("GRAVOU")) return null
+        }
+        for (pedaco in if (rapido) emptyList() else b64.chunked(2400)) {
             if (!execAgora("printf %s '$pedaco' >> $nome.b64 && echo GRAVOU", 8000).out.contains("GRAVOU")) {
                 execAgora("rm -f $nome.b64", 4000)
                 return null

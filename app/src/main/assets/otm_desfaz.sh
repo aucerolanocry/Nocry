@@ -32,6 +32,7 @@ for p in $WLIMPA; do par $DI whitelist "-$p" </dev/null >/dev/null 2>&1; done
 [ "${LOCAL:-0}" = 1 ] && par cmd location set-location-enabled true </dev/null >/dev/null 2>&1
 [ "${HIPERF:-0}" = 1 ] && par cmd wifi force-hi-perf-mode disabled </dev/null >/dev/null 2>&1
 for p in $XLIGA; do par pm enable "$p" </dev/null >/dev/null 2>&1; done
+for p in $ZRES; do par cmd game reset --mode 2 "$p" </dev/null >/dev/null 2>&1; done      # resolução pelo modo jogo: volta ao normal
 for e in $ORES; do      # resolução do FF: volta como era (ou apaga, se não tinha nada)
   p=${e%%#*}; v=${e#*#}
   if [ "$v" = null ]; then par cmd device_config delete game_overlay "$p" </dev/null >/dev/null 2>&1

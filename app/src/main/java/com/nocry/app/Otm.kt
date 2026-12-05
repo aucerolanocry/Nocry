@@ -339,7 +339,7 @@ object Otm {
         val xiaomi = props["ro.miui.ui.version.name"].orEmpty().isNotEmpty() || props["ro.mi.os.version.name"].orEmpty().isNotEmpty()
         val desl = if (!full) emptyList() else
             ((if (xiaomi) DESL_XIAOMI.split(' ') else emptyList()) + DESL_TODOS.split(' '))
-                .filter { pk -> pk in pkgall && razao(pk).isEmpty() }.distinct()
+                .filter { pk -> pk in pkgall && razao(pk).isEmpty() && pk !in deslRecusados() }.distinct()
         return Plano(props, mt, ma, mf, hz, setfail, svc, libs, c, x, s, n, frio, desl)
     }
 
@@ -394,7 +394,7 @@ object Otm {
     private fun lerStatus(): Pair<Boolean, Int> {
         val e = estado()
         val n = e.count { it.startsWith("E|") }
-        val t = e.count { it.length > 1 && it[1] == '|' && it[0] in "EALWFGNQDHX" }
+        val t = e.count { it.length > 1 && it[1] == '|' && it[0] in "EALWFGNQDHXZ" }
         return Pair(t > 0, n)
     }
 
@@ -413,6 +413,7 @@ object Otm {
                 "Q" -> if (l == "Q|1" && !tem("Q|")) e.add(l)
                 "H" -> if (l == "H|1" && !tem("H|")) e.add(l)
                 "X" -> if (PKG_OK.matches(p[1]) && !e.contains(l)) e.add(l)
+                "Z" -> if (PKG_OK.matches(p[1]) && !e.contains(l)) e.add(l)
                 "D" -> if ((p[1] == "ON" || p[1].all { it.isDigit() }) && !e.contains(l)) e.add(l)
                 "G" -> if (p.size == 3 && NOME_OK.matches(p[1]) && (p[2] == "standard" || p[2] == "performance" || p[2] == "battery") && !tem("G|${p[1]}|")) e.add(l)
                 "A" -> if (p.size >= 3 && (p[1] in CHAVES_OK || p[1] in pmUsadas) && !tem("A|${p[1]}|")) e.add(l)
@@ -523,7 +524,7 @@ object Otm {
         val res = Adb.execScriptGuardado("aplica", vars, est, 240000, "FIM") { l ->
             // cada mudança fica registrada na hora: se o NOCRY morrer no meio (limpeza da Xiaomi, travou),
             // o DESATIVAR ainda sabe o que desfazer. Antes só gravava quando o script inteiro acabava
-            if (l.length > 1 && l[1] == '|' && l[0] in "ELWFNQHXDGA") try { guarda(l) } catch (_: Throwable) {}
+            if (l.length > 1 && l[1] == '|' && l[0] in "ELWFNQHXDGAZ") try { guarda(l) } catch (_: Throwable) {}
             if (l.startsWith("K|")) {
                 val p = l.substring(2)
                 val kb = kbDe[p]
@@ -605,12 +606,19 @@ object Otm {
         if (lines.any { it == "H|1" }) log("• WI-FI: ALTO DESEMPENHO LIGADO")
         if (cfgOk(out, "system.user_refresh_rate")) log("• XIAOMI: TAXA DA TELA FIXA NO MÁXIMO")
         val xs = lines.filter { it.startsWith("X|") && it != "X|com.xiaomi.joyose" }.map { it.substring(2) }
-        val ys = lines.filter { it.startsWith("Y|") }.map { it.substring(2) }.distinct()
+        val yLinhas = lines.filter { it.startsWith("Y|") }
+        val ys = yLinhas.map { it.substring(2).substringBefore('|') }.filter { PKG_OK.matches(it) }.distinct()
+        if (ys.isNotEmpty()) {
+            deslRecusou(ys)
+            val motivo = yLinhas.firstOrNull()?.split('|')?.getOrNull(2).orEmpty()
+            NLog.add("otimizacao", "o celular não deixou desligar ${ys.size} apps (não tento de novo por 7 dias)" + if (motivo.isNotBlank()) " · motivo: $motivo" else "")
+        }
+        lines.firstOrNull { it.startsWith("RSX|") }?.let { NLog.add("otimizacao", "resolução do FF: o celular recusou · motivo: " + it.substringAfter('|').ifBlank { "sem resposta" }) }
         if (lines.any { it == "JOY|1" }) log("• XIAOMI: LIMITE DE DESEMPENHO DOS JOGOS (JOYOSE) DESLIGADO ATÉ DESATIVAR — o celular pode esquentar mais")
         if (lines.any { it.startsWith("RS|") }) log("• FREE FIRE: RESOLUÇÃO EM ${resolucaoFF()}% (mais FPS e menos calor) — vale quando abrir o FF de novo")
         if (xs.isNotEmpty()) log("• DESLIGADOS ATÉ DESATIVAR (${xs.size}): " + xs.joinToString(", ") { nome(it) })
         // antes este aviso ficava preso no "else" da propaganda da Xiaomi e aparecia no lugar errado
-        if (ys.isNotEmpty()) log("⚠ O celular não deixou desligar: " + ys.joinToString(", ") { nome(it) } + " (normal no HyperOS; a vigia não fica brigando com eles)")
+        if (ys.isNotEmpty()) log("⚠ O celular não deixou desligar: " + ys.joinToString(", ") { nome(it) } + " (a Xiaomi bloqueia no HyperOS; não tento de novo por 7 dias e a vigia não fica brigando com eles)")
         if (full && plano.sdk >= 29 && lines.none { it == "N|1" }) log("• WI-FI: o celular não deixa ligar a baixa latência pelo ADB (normal na maioria)")
         val pmOk = lines.firstOrNull { it.startsWith("PM|") }?.substringAfter('|')
         if (pmOk == "1") log("• XIAOMI: MODO DESEMPENHO LIGADO (volta ao desativar)")
@@ -698,6 +706,7 @@ object Otm {
         var hiPerf = 0
         val xLiga = ArrayList<String>()
         val oRes = ArrayList<String>()
+        val zRes = ArrayList<String>()
         var dSaver = 0
         val dUids = ArrayList<String>()
         for (l in e) {
@@ -719,6 +728,7 @@ object Otm {
                 "H" -> if (l == "H|1") hiPerf = 1
                 "X" -> if (p.size >= 2 && PKG_OK.matches(p[1])) xLiga.add(p[1])
                 "O" -> if (p.size >= 3 && PKG_OK.matches(p[1]) && RES_OK.matches(p[2])) oRes.add("${p[1]}#${p[2]}")
+                "Z" -> if (p.size >= 2 && PKG_OK.matches(p[1])) zRes.add(p[1])
                 "D" -> if (p.size >= 2) { if (p[1] == "ON") dSaver = 1 else if (p[1].all { it.isDigit() }) dUids.add(p[1]) }
             }
         }
@@ -730,7 +740,8 @@ object Otm {
             "FPERF=$fperf\nREDELAT=$redeLat\nLOCAL=$local\nHIPERF=$hiPerf\nXLIGA=\"" + xLiga.joinToString(" ") + "\"\n" +
             "DSAVER=$dSaver\nDUIDS=\"" + dUids.joinToString(" ") + "\"\n" +
             "ORES=\"" + oRes.joinToString(" ") + "\"\n" +
-            "PMOK=\"" + pmUsadas.joinToString(" ") + "\"\n"
+            "PMOK=\"" + pmUsadas.joinToString(" ") + "\"\n" +
+            "ZRES=\"" + zRes.distinct().joinToString(" ") + "\"\n"
         val est = asset("otm_cfg.sh") + "\n" + asset("otm_desfaz.sh")
         log("DESFAZENDO...")
         desfazFull(log)
@@ -835,6 +846,18 @@ object Otm {
         "battery_level|usage|interact|token|seq|version|ringer|vibrat|zen|doze|lux|temp|screen_off|dim_|clock|_ms\\b|_id\\b|date|sync|update|notif|" +
         "lock|call|sim|mobile_data|roaming|airplane|nfc|refresh_rate|animation_scale|animator)", RegexOption.IGNORE_CASE)
     private const val PM_LER = "for ns in system secure global; do settings list \$ns </dev/null 2>/dev/null | sed \"s/^/\$ns./\"; done; echo @FIM"
+
+    /** os que o celular não deixou desligar: não tenta de novo por 7 dias (no HyperOS a Xiaomi bloqueia; só gastava tempo) */
+    private fun deslRecusados(): Set<String> {
+        if (System.currentTimeMillis() - Prefs.lerNum("otm_desl_nao_t", 0L) > 7L * 24 * 3600 * 1000) return emptySet()
+        return lerLinhas("otm_desl_nao").filter { PKG_OK.matches(it) }.toSet()
+    }
+    private fun deslRecusou(l: List<String>) {
+        if (l.isEmpty()) return
+        val antes = deslRecusados()
+        gravar("otm_desl_nao", (antes + l).distinct())
+        if (antes.isEmpty()) Prefs.gravaNum("otm_desl_nao_t", System.currentTimeMillis())
+    }
 
     fun pmChaves(): List<String> = lerLinhas("otm_pm").filter { l ->
         l.contains('=') && PM_CHAVE.matches(l.substringBefore('=')) && PM_VALOR.matches(l.substringAfter('='))

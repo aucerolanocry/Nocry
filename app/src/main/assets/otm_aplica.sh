@@ -109,18 +109,23 @@ f_hi() {      # Wi-Fi em alto desempenho (so se o celular aceitar)
   r=$(cmd wifi force-hi-perf-mode enabled </dev/null 2>&1)
   case "$r" in *nknown*|*xception*|*rror*|*nvalid*|*"Can't find"*|*ermission*|*ailure*|*"not allowed"*|*"does not have"*|*rivileg*|*"Failed transaction"*) ;; *) echo "H|1" ;; esac
 }
+f_d1() {      # desliga um app e anota a resposta do celular (pra saber por que recusou)
+  o=$(pm disable-user --user 0 "$1" </dev/null 2>&1 | tr -d '\r|')
+  r=$(printf '%s\n' "$o" | grep -m 1 -E '[A-Za-z]Exception: |Error: |Failure' | sed 's/^.*Exception: //' | cut -c1-90)
+  [ -n "$r" ] || r=$(printf '%s\n' "$o" | grep -v '^ *$' | tail -n 1 | cut -c1-90)
+  echo "$1|$r" >> "$PD/desl"
+}
 f_desl() {      # FULL: apps que voltam sozinhos e nao fazem falta no jogo ficam DESLIGADOS ate desativar (so os da lista segura)
   dis=$(pm list packages -d </dev/null 2>/dev/null)
   for p in $DESL; do
     pm path "$p" </dev/null >/dev/null 2>&1 || continue
     case "$NL$dis$NL" in *"${NL}package:$p$NL"*) continue ;; esac      # ja estava desligado: nao mexe (e nao liga depois)
-    par pm disable-user --user 0 "$p" </dev/null >/dev/null 2>&1
-    echo "$p" >> "$PD/desl"
+    par f_d1 "$p"
   done
   wait
   dis=$(pm list packages -d </dev/null 2>/dev/null)
-  [ -s "$PD/desl" ] && while read p; do
-    case "$NL$dis$NL" in *"${NL}package:$p$NL"*) echo "X|$p" ;; *) echo "Y|$p" ;; esac      # Y = o celular nao deixou desligar
+  [ -s "$PD/desl" ] && while IFS='|' read p r; do
+    case "$NL$dis$NL" in *"${NL}package:$p$NL"*) echo "X|$p" ;; *) echo "Y|$p|$r" ;; esac      # Y = o celular nao deixou desligar
   done < "$PD/desl"
 }
 f_pm() {      # Xiaomi: modo desempenho (as chaves que o NOCRY descobriu no seu celular). Volta ao desativar
@@ -196,10 +201,14 @@ fi
 f_res() {      # Android 13+: o FF desenha numa resolução menor (mais FPS e menos calor). Só vale se o jogo não cuida disso sozinho; volta ao desativar
   p="$1"
   prev=$(cmd device_config get game_overlay "$p" </dev/null 2>/dev/null | tr -d '\r')
-  case "$prev" in *[!A-Za-z0-9=.,:_]*) return ;; esac
-  echo "O|$p|${prev:-null}"
-  cmd device_config put game_overlay "$p" "mode=2,downscaleFactor=$RES" </dev/null >/dev/null 2>&1
-  [ "$(cmd device_config get game_overlay "$p" </dev/null 2>/dev/null | tr -d '\r')" = "mode=2,downscaleFactor=$RES" ] && echo "RS|$p|1"
+  case "$prev" in *[!A-Za-z0-9=.,:_]*) prev="" ;; *)
+    echo "O|$p|${prev:-null}"
+    cmd device_config put game_overlay "$p" "mode=2,downscaleFactor=$RES" </dev/null >/dev/null 2>&1
+    if [ "$(cmd device_config get game_overlay "$p" </dev/null 2>/dev/null | tr -d '\r')" = "mode=2,downscaleFactor=$RES" ]; then echo "RS|$p|1"; return; fi ;;
+  esac
+  # Android 14+ pode nao deixar o ADB mexer nessa configuracao: usa o comando do modo jogo (mesmo efeito, no modo desempenho)
+  r=$(cmd game set --mode 2 --downscale "$RES" "$p" </dev/null 2>&1)
+  case "$r" in *"Set custom mode intervention"*) echo "Z|$p"; echo "RS|$p|2" ;; *) echo "RSX|$(printf '%s' "$r" | tr -d '\r|' | grep -v '^ *$' | tail -n 1 | cut -c1-90)" ;; esac
 }
 f_resjogo() {      # a resolução tem que estar marcada antes de pedir o modo desempenho (ela vale nesse modo)
   if [ -n "${RES:-}" ] && [ "$SDK" -ge 33 ]; then f_res "$1"; fi
