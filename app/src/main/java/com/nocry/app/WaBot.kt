@@ -402,7 +402,8 @@ object WaBot {
         e.contains("ADB") -> "o ADB do celular do dono está desligado"
         e.contains("não instalado") -> "o Free Fire não está instalado"
         e.contains("bloqueou os toques") -> "o celular bloqueou os toques"
-        e.contains("não achei o ID") -> "a sala foi feita, mas não consegui ler o ID"
+        e.contains("não ficou deitado") -> "o FF não abriu direito"
+        e.contains("Não achei o ID") -> "os toques não chegaram na sala (o dono precisa conferir)"
         e.contains("internet", true) -> "sem internet pra ler o ID"
         e.contains("print") -> "não consegui ver a tela"
         e.startsWith("Parado") -> "o dono parou a criação"
@@ -526,6 +527,7 @@ class WaBotScreen(a: MainActivity) : Screen(a) {
 
             add(Ui.secao(c, "como funciona"), 22)
             add(Ui.text(c, "• Mande .c no grupo. Só ADM consegue; dos outros o bot ignora calado.\n" +
+                "• Deixe o FF no lobby antes do .c. Uma conta do FF fica numa sala por vez: com uma sala aberta, outro .c não dá certo.\n" +
                 "• Se pedirem outra sala enquanto uma está sendo criada, entra na fila (até 3).\n" +
                 "• Enquanto o bot cria a sala, o FF abre na sua tela: não mexa no celular nessa hora.\n" +
                 "• Com o celular bloqueado por senha, ele responde pedindo pra desbloquear.", 12f, Ui.MUTED), 6)

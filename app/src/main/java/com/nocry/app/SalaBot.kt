@@ -4,8 +4,22 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Point
+import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
+import android.view.Display
+import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
+import android.widget.ImageView
+import java.io.File
 import io.github.muntashirakon.adb.AdbStream
 import org.json.JSONArray
 import org.json.JSONObject
@@ -130,6 +144,68 @@ object SalaBot {
         Regex("(?:mRotation|mCurrentRotation|rotation)=(\\d)").find(w)?.let { return it.groupValues[1].toInt() }
         return 0
     }
+
+    /**
+     * tamanho (em pé) e giro da tela AGORA, direto do Android. Antes lia do "dumpsys" pelo ADB, e no Android 16
+     * isso às vezes dizia "em pé" com o FF deitado: todos os toques caíam no lugar errado.
+     * O tamanho é o que o "input tap" usa (respeita a resolução escolhida nos ajustes do celular)
+     */
+    private class Tela(val w: Int, val h: Int, val rot: Int) { val deitada: Boolean get() = rot == 1 || rot == 3 }
+
+    private fun tela(c: Context): Tela {
+        try {
+            val d = c.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+            if (d != null) {
+                val p = Point()
+                @Suppress("DEPRECATION") d.getRealSize(p)
+                if (p.x > 0 && p.y > 0) return Tela(minOf(p.x, p.y), maxOf(p.x, p.y), d.rotation)
+            }
+        } catch (_: Throwable) {}
+        val (w, h) = tamanho()
+        return Tela(w, h, rotacao())
+    }
+
+    /** o Free Fire está na frente agora? (pelo ADB) */
+    private fun ffNaFrente(): Boolean {
+        val o = Adb.exec("{ dumpsys window | grep -m1 'mCurrentFocus'; dumpsys activity activities | grep -m1 -E 'topResumedActivity|ResumedActivity'; } 2>/dev/null", 8000).out
+        return o.contains("com.dts.freefire")
+    }
+
+    /** bolinha vermelha onde o toque caiu (pela acessibilidade do NOCRY), pra ver se está acertando */
+    private fun marca(x: Int, y: Int) {
+        val svc = KeyService.inst ?: return
+        val main = Handler(Looper.getMainLooper())
+        main.post {
+            try {
+                val wm = svc.getSystemService(WindowManager::class.java) ?: return@post
+                val d = svc.resources.displayMetrics.density
+                val tam = (34 * d).toInt()
+                val v = View(svc).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(0x99FF1744.toInt())
+                        setStroke((2 * d).toInt(), Color.WHITE)
+                    }
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                val lp = WindowManager.LayoutParams(tam, tam, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    this.x = x - tam / 2
+                    this.y = y - tam / 2
+                    if (Build.VERSION.SDK_INT >= 30) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    else if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+                wm.addView(v, lp)
+                main.postDelayed({ try { wm.removeView(v) } catch (_: Throwable) {} }, 900)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    /** print de como a tela ficou no fim da última tentativa (o dono vê onde parou) */
+    fun printFim(c: Context): File = File(c.filesDir, "sala_fim.jpg")
 
     /** fração da tela de toque (em pé) → ponto que o "input" entende com a tela girada */
     private fun ponto(fx: Float, fy: Float, w: Int, h: Int, rot: Int): Pair<Int, Int> {
@@ -262,16 +338,31 @@ object SalaBot {
                 if (!Adb.ensure(app)) { estado = "O ADB não está ligado. Ligue na Conexão primeiro."; return@Thread }
                 if (!abrirFF(app, porAdb)) { estado = "Free Fire não instalado."; return@Thread }
                 Thread.sleep(esperaAbrir * 1000L)
-                val (w, h) = tamanho()
-                val rot = rotacao()
-                log("criar sala: tela ${w}x$h, giro $rot, ${l.size} passos")
+                // só começa com o FF aberto de verdade: na frente e deitado (até 25 s a mais)
+                estado = "esperando o FF abrir..."; versao++
+                var t = tela(app)
+                var frente = ffNaFrente()
+                val limite = SystemClock.uptimeMillis() + 25_000
+                while ((!t.deitada || !frente) && rodando && SystemClock.uptimeMillis() < limite) {
+                    Thread.sleep(1000)
+                    t = tela(app); frente = ffNaFrente()
+                }
+                val fisica = Adb.exec("wm size", 5000).out.lines().filter { it.contains("size") }.joinToString(" · ") { it.trim() }
+                log("criar sala: tela ${t.w}x${t.h}, giro ${t.rot}, FF na frente: ${if (frente) "sim" else "não"}, ${l.size} passos ($fisica)")
+                if (!rodando) { estado = "Parado."; return@Thread }
+                if (!t.deitada) { estado = "O FF não ficou deitado na tela. Deixe o FF aberto no lobby e tente de novo."; return@Thread }
                 for ((i, p) in l.withIndex()) {
                     if (!rodando) { estado = "Parado."; return@Thread }
                     if (i > 0) Thread.sleep((p.espera * 12 / 10).coerceIn(700, 15_000))
                     estado = "passo ${i + 1} de ${l.size}"; versao++
-                    val (ax, ay) = ponto(p.x1, p.y1, w, h, rot)
+                    // lê de novo a cada passo: se o celular virou pro outro lado, o toque acompanha
+                    val agora = tela(app)
+                    if (agora.deitada) t = agora
+                    val (ax, ay) = ponto(p.x1, p.y1, t.w, t.h, t.rot)
+                    marca(ax, ay)
                     val r = if (p.arrasta) {
-                        val (bx, by) = ponto(p.x2, p.y2, w, h, rot)
+                        val (bx, by) = ponto(p.x2, p.y2, t.w, t.h, t.rot)
+                        marca(bx, by)
                         Adb.exec("input swipe $ax $ay $bx $by ${p.dur.coerceIn(80, 3000)}", 8000)
                     } else Adb.exec("input tap $ax $ay", 5000)
                     // Xiaomi/Poco/Redmi: sem "Depuração USB (configurações de segurança)" o Android não deixa tocar na tela
@@ -291,9 +382,10 @@ object SalaBot {
                 Thread.sleep(3000)
                 estado = "lendo o ID na tela..."; versao++
                 val img = print() ?: run { estado = "Não consegui tirar o print."; return@Thread }
+                try { printFim(app).writeBytes(Base64.decode(img, Base64.DEFAULT)); Prefs.gravaNum("sala_fim_t", System.currentTimeMillis()) } catch (_: Throwable) {}
                 val j = Comunidade.x(app, "sala_ler", JSONObject().put("img", img))
                 if (j == null) { estado = "Sem internet pra ler o ID."; return@Thread }
-                if (!j.optBoolean("ok")) { estado = "A sala foi feita, mas não achei o ID no print. Veja no FF."; return@Thread }
+                if (!j.optBoolean("ok")) { estado = "Não achei o ID da sala no print: os toques não chegaram na sala. Veja abaixo como a tela ficou."; return@Thread }
                 val senhaLida = j.optString("senha").ifEmpty { senha }
                 res = JSONObject().put("id", j.optString("id")).put("senha", senhaLida)
                 Loja.copiar(app, "ID da sala", j.optString("id"))
@@ -347,9 +439,10 @@ class SalaScreen(a: MainActivity) : Screen(a) {
     override fun render() {
         limpa()
         val c = act
-        cabecalho(titulo, "Use uma conta do FF que você deixa só pra isso. Ensine uma vez criando a sala com o dedo; depois o app repete os toques sozinho, lê o ID e a senha e te avisa.")
+        cabecalho(titulo, "Use uma conta do FF que você deixa só pra isso. Ensine uma vez criando a sala com o dedo, começando do lobby do FF; depois o app repete os toques sozinho, lê o ID e a senha e te avisa.")
         if (!License.isOwner() && !BuildConfig.PREVIEW) { add(Ui.dica(c, "Só o dono usa essa função.", Ui.Dica.AVISO), 14); return }
         if (SalaBot.estado.isNotEmpty()) add(Ui.dica(c, SalaBot.estado, if (SalaBot.gravando || SalaBot.rodando) Ui.Dica.INFO else Ui.Dica.OK), 14)
+        if (!SalaBot.rodando && !SalaBot.gravando) printFim()
 
         Prefs.extraTxt("sala_ultima")?.let { u ->
             try {
@@ -395,8 +488,22 @@ class SalaScreen(a: MainActivity) : Screen(a) {
         }
     }
 
+    /** como a tela ficou no fim da última tentativa (pra ver onde os toques pararam) */
+    private fun printFim() {
+        val f = SalaBot.printFim(act)
+        if (!f.exists() || f.length() < 1000) return
+        val b = try { BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 2 }) } catch (_: Throwable) { null } ?: return
+        val quando = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.US).format(java.util.Date(Prefs.lerNum("sala_fim_t", f.lastModified())))
+        add(Ui.text(act, "Como a tela ficou no fim da última tentativa ($quando):", 11f, Ui.MUTED), 12)
+        val iv = ImageView(act)
+        iv.setImageBitmap(b)
+        iv.adjustViewBounds = true
+        iv.scaleType = ImageView.ScaleType.FIT_CENTER
+        add(iv, 6)
+    }
+
     private fun ensinar() {
-        Ui.dialogConfirma(act, "ENSINAR O BOT", "O Free Fire vai abrir. Crie uma sala normal com o dedo, devagar. Quando aparecer o ID da sala, volte pro NOCRY: a gravação para sozinha.", "COMEÇAR") {
+        Ui.dialogConfirma(act, "ENSINAR O BOT", "Deixe o Free Fire no lobby (a tela com o botão de jogar). Ele vai abrir: crie uma sala normal com o dedo, devagar. Quando aparecer o ID da sala, volte pro NOCRY: a gravação para sozinha.", "COMEÇAR") {
             SalaBot.ensinar(act)
         }
     }
