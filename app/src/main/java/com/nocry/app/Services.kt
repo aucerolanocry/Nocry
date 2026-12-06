@@ -267,6 +267,8 @@ class NocryService : Service() {
                     if (n % 120 == 30) Bg.io { Update.atualizarCache(applicationContext) }
                     // o app esta rodando em segundo plano: continua aparecendo como online no painel da staff
                     if (n % 30 == 7) Presenca.ping(applicationContext)
+                    // bot do WhatsApp: porta aberta e bot vivo no Termux
+                    if (n % 5 == 2) WaBot.tick(applicationContext)
                 } catch (t: Throwable) {
                     NLog.add("servico", "ciclo: $t")
                 }

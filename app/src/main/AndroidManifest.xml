@@ -29,6 +29,8 @@
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <!-- pra instalar o APK da atualizacao direto pelo app, sem precisar do navegador -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- bot do WhatsApp (só dono): o NOCRY liga e religa o bot que roda no Termux -->
+    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
 
     <!-- concedida pelo proprio app via ADB (pm grant) depois do pareamento -->
     <uses-permission
@@ -38,6 +40,7 @@
     <queries>
         <package android:name="com.dts.freefireth" />
         <package android:name="com.dts.freefiremax" />
+        <package android:name="com.termux" />
         <!-- IA: abrir apps pelo nome, ouvir a voz (Google) e falar a resposta -->
         <intent>
             <action android:name="android.intent.action.MAIN" />

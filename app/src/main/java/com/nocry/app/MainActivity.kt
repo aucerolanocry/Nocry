@@ -549,6 +549,7 @@ class MainActivity : Activity() {
             "loja" -> LojaScreen(this)
             "sorteio" -> SorteioScreen(this)
             "sala" -> SalaScreen(this)
+            "wabot" -> WaBotScreen(this)
             "galeria" -> GaleriaScreen(this)
             "revenda" -> RevendaScreen(this)
             "guia" -> GuiaScreen(this)
@@ -589,6 +590,7 @@ class MainActivity : Activity() {
             "loja" -> LojaScreen(this)
             "sorteio" -> SorteioScreen(this)
             "sala" -> SalaScreen(this)
+            "wabot" -> WaBotScreen(this)
             "galeria" -> GaleriaScreen(this)
             "revenda" -> RevendaScreen(this)
             else -> return
@@ -616,6 +618,7 @@ class MainActivity : Activity() {
             "loja" -> LojaScreen(this)
             "sorteio" -> SorteioScreen(this)
             "sala" -> SalaScreen(this)
+            "wabot" -> WaBotScreen(this)
             "galeria" -> GaleriaScreen(this)
             "revenda" -> RevendaScreen(this)
             "guia" -> GuiaScreen(this)

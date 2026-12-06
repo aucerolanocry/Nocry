@@ -68,8 +68,13 @@ object SalaBot {
 
     fun ff(c: Context): String? = listOf(Const.FF_NORMAL, Const.FF_MAX).firstOrNull { c.packageManager.getLaunchIntentForPackage(it) != null }
 
-    private fun abrirFF(c: Context): Boolean {
+    /**
+     * [porAdb]: abre pelo ADB (o bot do WhatsApp pede a sala com o NOCRY em segundo plano, e o Android
+     * não deixa um app em segundo plano abrir outro sozinho)
+     */
+    private fun abrirFF(c: Context, porAdb: Boolean = false): Boolean {
         val p = ff(c) ?: return false
+        if (porAdb && Adb.exec("monkey -p $p -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; echo FEITO", 8000).out.contains("FEITO")) return true
         return try { c.startActivity(c.packageManager.getLaunchIntentForPackage(p)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true } catch (_: Throwable) { false }
     }
 
@@ -245,7 +250,7 @@ object SalaBot {
     }
 
     // ---------------------------------------------------------------- criar
-    fun criar(c: Context, pronto: (JSONObject?) -> Unit) {
+    fun criar(c: Context, porAdb: Boolean = false, pronto: (JSONObject?) -> Unit) {
         if (gravando || rodando) return
         val l = passos()
         if (l.isEmpty()) { estado = "Ensine primeiro."; versao++; return }
@@ -255,7 +260,7 @@ object SalaBot {
             var res: JSONObject? = null
             try {
                 if (!Adb.ensure(app)) { estado = "O ADB não está ligado. Ligue na Conexão primeiro."; return@Thread }
-                if (!abrirFF(app)) { estado = "Free Fire não instalado."; return@Thread }
+                if (!abrirFF(app, porAdb)) { estado = "Free Fire não instalado."; return@Thread }
                 Thread.sleep(esperaAbrir * 1000L)
                 val (w, h) = tamanho()
                 val rot = rotacao()
@@ -364,6 +369,8 @@ class SalaScreen(a: MainActivity) : Screen(a) {
                 SalaBot.criar(act) { r -> if (r != null) Ui.toast(act, "Sala criada! ID copiado") }
             }
         }, 14)
+
+        add(Ui.row(c, "Bot do WhatsApp", if (WaBot.ligado) "ligado: ADM manda .c no grupo e o NOCRY cria a sala" else "ADM manda .c no grupo e o NOCRY cria a sala e responde", R.drawable.ic_bolt) { act.abre(WaBotScreen(act)) }, 16)
 
         add(Ui.secao(c, "ajustes"), 22)
         add(Ui.grupo(c, null, listOf(

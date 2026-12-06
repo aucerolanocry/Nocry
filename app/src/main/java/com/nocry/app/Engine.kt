@@ -83,6 +83,7 @@ object Engine {
         if (Prefs.bypassAtivo) l.add("BYPASS ${when (Prefs.bypassGatilho) { "dnd" -> "NÃO PERTURBE"; "bt" -> "BLUETOOTH"; "carga" -> "CARREGADOR"; else -> Prefs.bypassGatilho.uppercase() }} · $estadoBypass")
         if (Prefs.bypassVolAtivo) l.add("BYPASS VOLUME · $estadoBypass")
         Sniper.resumo().takeIf { it.isNotEmpty() }?.let { l.add(it) }
+        if (WaBot.ligado) l.add("BOT DO WHATSAPP")
         return if (l.isEmpty()) "nada ligado" else l.joinToString(" · ")
     }
 }

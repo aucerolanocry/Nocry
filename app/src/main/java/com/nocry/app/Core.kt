@@ -570,7 +570,7 @@ var bypassVolAtivo: Boolean
 
     /** precisa do servico em primeiro plano? */
     fun precisaServico(): Boolean = otmAuto || bypassAtivo || bypassVolAtivo || Sniper.ligadoPref || (otmNivel == "full" && otmVigia) ||
-        lerNum("otm_pos_boot", 0L) == 1L
+        lerNum("otm_pos_boot", 0L) == 1L || WaBot.ligado
 }
 
 /** Estado do carregador (sem ADB). */
