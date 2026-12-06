@@ -69,6 +69,21 @@ object WaBot {
         get() = Prefs.lerNum("wa_sair", 0L) == 1L
         set(v) { Prefs.gravaNum("wa_sair", if (v) 1L else 0L); versao++ }
     val numero: String get() = Prefs.extraTxt("wa_numero") ?: ""
+
+    // ---------------------------------------------------------------- como as mensagens saem no grupo
+    const val REGRAS_PADRAO = "⏱️ 6 MIN · 🔁 ROUND 10 · ⚠️ W.O"
+    /** a linha das regras na mensagem da sala pronta (vazio = sem a linha) */
+    var regras: String
+        get() = Prefs.extraTxt("wa_regras") ?: REGRAS_PADRAO
+        set(v) { Prefs.extraTxt("wa_regras", v.take(200)); versao++ }
+    /** sala pronta marca todo mundo do grupo */
+    var marcarTodos: Boolean
+        get() = Prefs.lerNum("wa_marcar_todos", 1L) == 1L
+        set(v) { Prefs.gravaNum("wa_marcar_todos", if (v) 1L else 0L); versao++ }
+    /** depois da mensagem da sala, manda o ID e a senha sozinhos (pra copiar) */
+    var copiarSeparado: Boolean
+        get() = Prefs.lerNum("wa_copiar", 1L) == 1L
+        set(v) { Prefs.gravaNum("wa_copiar", if (v) 1L else 0L); versao++ }
     val eu: String get() = Prefs.extraTxt("wa_eu") ?: ""
     private val versaoNumero: Long get() = Prefs.lerNum("wa_num_v", 0L)
 
@@ -290,7 +305,8 @@ object WaBot {
                 "GET /instalar" -> responder(k, 200, "text/plain; charset=utf-8", scriptInstalar())
                 "GET /bot.mjs" -> responder(k, 200, "text/javascript; charset=utf-8", asset("wa_bot.mjs"))
                 "GET /config" -> json(k, JSONObject().put("ligado", ligado).put("numero", numero)
-                    .put("grupos", JSONArray(gruposLigados().toList())).put("versao", versaoNumero).put("sair", sair))
+                    .put("grupos", JSONArray(gruposLigados().toList())).put("versao", versaoNumero).put("sair", sair)
+                    .put("msg", JSONObject().put("regras", regras).put("marcarTodos", marcarTodos).put("copiar", copiarSeparado)))
                 "POST /estado" -> { recebeEstado(j); json(k, JSONObject().put("ok", true)) }
                 "POST /grupos" -> { recebeGrupos(j); json(k, JSONObject().put("ok", true)) }
                 "POST /log" -> { j.optString("msg").takeIf { it.isNotBlank() }?.let { log(it.take(300)) }; json(k, JSONObject().put("ok", true)) }
@@ -554,6 +570,15 @@ class WaBotScreen(a: MainActivity) : Screen(a) {
                 val on = if (demo) setOf("g1") else WaBot.gruposLigados()
                 for ((id, nome) in gs) add(Ui.toggle(c, nome, if (id in on) "o bot responde aqui" else "desligado", id in on) { v -> WaBot.ligaGrupo(id, v) }, 8)
             }
+
+            add(Ui.secao(c, "mensagens no grupo"), 22)
+            add(Ui.grupo(c, null, listOf(
+                Ui.item(c, "Linha das regras", "aparece na mensagem da sala pronta", R.drawable.ic_brush, WaBot.regras.ifEmpty { "nenhuma" }) {
+                    Ui.dialogTexto(act, "LINHA DAS REGRAS", "ex.: ${WaBot.REGRAS_PADRAO} (vazio = sem a linha)") { t -> WaBot.regras = t.trim() }
+                }
+            )), 8)
+            add(Ui.toggle(c, "Marcar todos quando a sala ficar pronta", "todo mundo do grupo recebe o aviso (sem encher a mensagem de @)", WaBot.marcarTodos) { v -> WaBot.marcarTodos = v }, 8)
+            add(Ui.toggle(c, "ID e senha separados pra copiar", "depois da mensagem, manda o ID e a senha sozinhos", WaBot.copiarSeparado) { v -> WaBot.copiarSeparado = v }, 8)
 
             add(Ui.secao(c, "como funciona"), 22)
             add(Ui.text(c, "• Mande .c no grupo. Só ADM consegue; dos outros o bot ignora calado.\n" +

@@ -2,7 +2,7 @@
 // Quando um ADM manda ".c" num grupo ligado no NOCRY, pede pro NOCRY criar a sala no FF e responde com o ID e a senha.
 // Conversa com o NOCRY só pelo próprio celular (127.0.0.1), com a senha que o NOCRY gerou (config.json).
 // Versão do arquivo: o NOCRY manda este arquivo de novo toda vez que o bot liga (iniciar.sh).
-import makeWASocket, { useMultiFileAuthState, DisconnectReason, Browsers, isJidGroup, areJidsSameUser, normalizeMessageContent } from '@whiskeysockets/baileys'
+import makeWASocket, { useMultiFileAuthState, DisconnectReason, Browsers, isJidGroup, areJidsSameUser, normalizeMessageContent, jidNormalizedUser } from '@whiskeysockets/baileys'
 import pino from 'pino'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -95,35 +95,91 @@ function ehAdm(meta, quem, alt) {
 const fila = []
 let criando = false
 
-/** responde no grupo: se a conexão caiu, espera voltar (até 1 min) e tenta de novo, até 3 vezes */
-async function responder(jid, texto, m) {
+/** manda no grupo: se a conexão caiu, espera voltar (até 1 min) e tenta de novo, até 3 vezes */
+async function enviar(jid, conteudo, m) {
   for (let i = 1; i <= 3; i++) {
     const fim = Date.now() + 60_000
     while (!aberto && Date.now() < fim) await dorme(1000)
     if (!aberto) continue
     try {
-      await sock.sendMessage(jid, { text: texto }, { quoted: m })
+      await sock.sendMessage(jid, conteudo, m ? { quoted: m } : {})
       if (i > 1) log(`respondi no grupo na ${i}ª tentativa`)
-      return
+      return true
     } catch (e) {
       log(`não consegui responder (${i}ª tentativa): ${e.message}`)
       await dorme(4000)
     }
   }
   log('desisti de responder no grupo depois de 3 tentativas')
+  return false
 }
 
+// ---------- as mensagens (o NOCRY manda a linha das regras e o que o dono ligou) ----------
+const arroba = (q) => '@' + String(q || '').split('@')[0].split(':')[0]
+const opcoes = () => config.msg || {}
+
+const msgCriando = (q) => ({
+  text: `⏳ *CRIANDO SUA SALA NOCRY...*\nSegura aí ${arroba(q)}, já já sai 🎮`,
+  mentions: q ? [q] : []
+})
+
+const msgFila = (q) => ({
+  text: `⏳ *JÁ TEM UMA SALA SAINDO*\nA sua é a próxima, ${arroba(q)} 🎮`,
+  mentions: q ? [q] : []
+})
+
+const msgFilaCheia = (q) => ({
+  text: `⏳ *FILA CHEIA*\nJá tem 3 salas na fila. Manda .c de novo daqui a pouco 🙏`,
+  mentions: []
+})
+
+async function msgPronta(jid, q, id, senha) {
+  const o = opcoes()
+  const regras = String(o.regras ?? '').trim()
+  let marcar = q ? [q] : []
+  // marca todo mundo do grupo sem encher a mensagem de @ (quem estiver no grupo recebe o aviso)
+  if (o.marcarTodos !== false) {
+    try {
+      const meta = await grupoMeta(jid)
+      marcar = [...new Set([...marcar, ...meta.participants.map(p => p.id).filter(Boolean)])]
+    } catch { /* sem a lista agora: marca só quem pediu */ }
+  }
+  const linhas = [
+    '🎮 *SALA NOCRY PRONTA* ✅',
+    '',
+    `🆔 *ID:* ${id}`,
+    `🔑 *SENHA:* ${senha || 'sem senha'}`,
+    ''
+  ]
+  if (regras) linhas.push(regras)
+  if (q) linhas.push(`👤 Pedido por ${arroba(q)}`)
+  return { text: linhas.join('\n').trim(), mentions: marcar }
+}
+
+const msgErro = (motivo) => ({
+  text: `❌ *NÃO DEU PRA CRIAR A SALA*\nMotivo: ${motivo}\nTenta de novo daqui a pouco 🙏`,
+  mentions: []
+})
+
+// ---------- a sala da vez ----------
 async function proxima() {
   if (criando || fila.length === 0) return
   criando = true
   const { jid, m, quem } = fila.shift()
   try {
+    await enviar(jid, msgCriando(quem), m)
     log('criando sala pro grupo ' + jid)
     const r = await nocry('/sala', { grupo: jid, quem }, 240_000)
-    if (r.ok) await responder(jid, `✅ Sala criada\nID: ${r.id}\nSenha: ${r.senha || 'sem senha'}`, m)
-    else await responder(jid, `❌ Não deu pra criar a sala agora${r.erro ? ': ' + r.erro : ''}`, m)
+    if (r.ok) {
+      const ok = await enviar(jid, await msgPronta(jid, quem, r.id, r.senha), m)
+      // ID e senha sozinhos, cada um numa mensagem: é só segurar e copiar
+      if (ok && opcoes().copiar !== false) {
+        await enviar(jid, { text: String(r.id) })
+        if (r.senha) await enviar(jid, { text: String(r.senha) })
+      }
+    } else await enviar(jid, msgErro(r.erro || 'erro desconhecido'), m)
   } catch (e) {
-    await responder(jid, '❌ Não deu pra criar a sala agora: o NOCRY não respondeu', m)
+    await enviar(jid, msgErro('o NOCRY não respondeu'), m)
     log('erro na sala: ' + e.message)
   } finally {
     criando = false
@@ -140,15 +196,15 @@ async function tratar(m) {
   if (txt !== '.c') return
   const quando = Number(m.messageTimestamp || 0) * 1000
   if (quando && Date.now() - quando > 120_000) return      // mensagem velha (chegou depois de reconectar): ignora
-  const quem = m.key.participant || (m.key.fromMe ? sock.user?.id : null)
+  const quem = m.key.participant || (m.key.fromMe && sock.user?.id ? jidNormalizedUser(sock.user.id) : null)
   const alt = m.key.participantAlt
   if (!m.key.fromMe) {
     let meta
     try { meta = await grupoMeta(jid) } catch (e) { log('não consegui ver os ADMs: ' + e.message); return }
     if (!ehAdm(meta, quem, alt)) return      // não é ADM: ignora calado
   }
-  if (fila.length >= 3) { await responder(jid, '⏳ Já tem 3 salas na fila. Espere um pouco e mande de novo.', m); return }
-  if (criando || fila.length > 0) await responder(jid, '⏳ Criando outra sala, a sua é a próxima', m)
+  if (fila.length >= 3) { await enviar(jid, msgFilaCheia(quem), m); return }
+  if (criando || fila.length > 0) await enviar(jid, msgFila(quem), m)
   fila.push({ jid, m, quem })
   proxima()
 }
