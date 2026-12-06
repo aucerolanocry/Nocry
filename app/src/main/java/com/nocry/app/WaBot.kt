@@ -484,7 +484,7 @@ object WaBot {
 
 /**
  * tela do bot do WhatsApp (só dono): tudo num lugar só, em 3 abas.
- * Bot = ligar, conexão e grupos · Salas = os modelos (ensinar/testar) · Mensagens = como sai no grupo.
+ * Bot = ligar, conexão e grupos · Salas = os modelos (ensinar/testar) · Textos = como sai no grupo.
  * O que é raro (instalar de novo, desconectar, registro, toques gravados) fica no "mais" de cada aba.
  */
 class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
@@ -513,7 +513,7 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
         val c = act
         cabecalho(titulo, "Um ADM manda .cs no grupo e o NOCRY cria a sala no FF e responde com o ID e a senha.")
         if (!License.isOwner() && !BuildConfig.PREVIEW) { add(Ui.dica(c, "Só o dono usa essa função.", Ui.Dica.AVISO), 14); return }
-        val nomes = listOf("Bot", "Salas", "Mensagens")
+        val nomes = listOf("Bot", "Salas", "Textos")
         add(Ui.chips(c, *nomes.mapIndexed { i, n -> Ui.button(c, n, if (i == abaVista) Ui.Kind.PRIMARY else Ui.Kind.GHOST) { irPra(i) } }.toTypedArray()), 12)
         when (abaVista) {
             0 -> abaBot()
@@ -741,9 +741,9 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
 
         add(Ui.secao(c, "como usar"), 22)
         val mods = SalaBot.modelos().filter { it.isNotEmpty() }
-        add(Ui.text(c, "• .cs = sala normal · .cs + vantagens = .cscp3cl4\n" +
-            "• Só ADM consegue. Deixe o FF no lobby antes.\n" +
-            "• Uma sala por vez: quem pedir junto entra na fila (até 3).", 12f, Ui.MUTED), 6)
+        add(Ui.text(c, "• .cs → sala normal\n" +
+            "• .cscp3cl4 → sala com vantagens\n" +
+            "• Só ADM. Deixe o FF no lobby. Uma sala por vez (fila até 3).", 12f, Ui.MUTED), 6)
         add(Ui.text(c, "Modelos ensinados: Normal" + mods.joinToString("") { " · .cs$it" }, 11f, Ui.MUTED), 8)
     }
 

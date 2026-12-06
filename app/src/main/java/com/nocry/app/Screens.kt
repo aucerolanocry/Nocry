@@ -88,7 +88,7 @@ class HomeScreen(a: MainActivity) : Screen(a) {
             Atalho(R.drawable.ic_gamepad, "Partidas", Partida.jogando) { act.abre(PartidasScreen(act)) }
         ) + (if (License.isOwner() || BuildConfig.PREVIEW) listOf(
             // só o dono: bot do WhatsApp + criar sala no FF (saiu do Bot de fila em 1.0.178)
-            Atalho(R.drawable.ic_bolt, "WhatsApp", WaBot.ligado && !WaBot.vivo()) { act.abre(WaBotScreen(act)) }
+            Atalho(R.drawable.ic_chat, "WhatsApp", WaBot.ligado && !WaBot.vivo()) { act.abre(WaBotScreen(act)) }
         ) else emptyList())
         // 2ª fila (1.0.167): o que antes ficava escondido em outras telas (Amigos só abria pela notificação)
         val lista2 = listOf(
