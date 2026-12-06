@@ -573,7 +573,8 @@ class WaBotScreen(a: MainActivity) : Screen(a) {
 
             add(Ui.secao(c, "mensagens no grupo"), 22)
             add(Ui.grupo(c, null, listOf(
-                Ui.item(c, "Linha das regras", "aparece na mensagem da sala pronta", R.drawable.ic_brush, WaBot.regras.ifEmpty { "nenhuma" }) {
+                // o texto vai embaixo do título (como valor à direita ele espremia o título numa coluna fininha)
+                Ui.item(c, "Linha das regras", WaBot.regras.ifEmpty { "nenhuma (toque pra escrever)" }, R.drawable.ic_brush) {
                     Ui.dialogTexto(act, "LINHA DAS REGRAS", "ex.: ${WaBot.REGRAS_PADRAO} (vazio = sem a linha)") { t -> WaBot.regras = t.trim() }
                 }
             )), 8)
