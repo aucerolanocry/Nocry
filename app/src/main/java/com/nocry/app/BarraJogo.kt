@@ -58,6 +58,18 @@ object BarraJogo {
     @Volatile private var somaPing = 0L
     @Volatile private var nPing = 0
     @Volatile private var maxPing = 0
+    // FPS baixo (os 5% piores segundos) e quedas: o mínimo sozinho engana (tela de carregar dá 0)
+    private val histFps = IntArray(241)
+    @Volatile private var quedas = 0
+    private var emQueda = false
+    // ping: variação (quanto pula de uma medida pra outra) e perda (medidas sem resposta)
+    private val ultimosPings = java.util.ArrayDeque<Int>()
+    @Volatile private var somaVar = 0L
+    @Volatile private var nVar = 0
+    @Volatile private var pingTent = 0
+    @Volatile private var pingFalha = 0
+    private var ultimoOk = -1
+    @Volatile private var avisouCalor = false
 
     // o que já foi pro log nesta partida (cada motivo uma vez só, pra dar pra saber por que a barra/FPS não funcionou)
     private val avisado = HashSet<String>()
@@ -67,17 +79,38 @@ object BarraJogo {
     fun inicia() {
         somaFps = 0; nFps = 0; minFps = Int.MAX_VALUE
         somaPing = 0; nPing = 0; maxPing = 0
+        synchronized(histFps) { histFps.fill(0) }
+        quedas = 0; emQueda = false
+        synchronized(ultimosPings) { ultimosPings.clear() }
+        somaVar = 0; nVar = 0; pingTent = 0; pingFalha = 0; ultimoOk = -1
+        avisouCalor = false
         camada = null; uidJogo = null; ipJogo = null
         synchronized(avisado) { avisado.clear() }
         camadasRuins.clear()
     }
 
-    /** média e mínimo de FPS, média e pico de ping da partida (−1 = não mediu) */
+    /**
+     * da partida (−1 = não mediu): [0] FPS médio, [1] mínimo, [2] ping médio, [3] pico, [4] FPS baixo (5% piores segundos),
+     * [5] quedas de FPS, [6] variação média do ping (ms), [7] perda (%)
+     */
     fun resumo(): IntArray = intArrayOf(
         if (nFps > 0) (somaFps / nFps).toInt() else -1,
         if (nFps > 0) minFps else -1,
         if (nPing > 0) (somaPing / nPing).toInt() else -1,
-        if (nPing > 0) maxPing else -1)
+        if (nPing > 0) maxPing else -1,
+        fpsBaixo(),
+        if (nFps > 0) quedas else -1,
+        if (nVar > 0) (somaVar / nVar).toInt() else -1,
+        if (pingTent >= 5) pingFalha * 100 / pingTent else -1)
+
+    /** o FPS que ficou abaixo em só 5% do tempo (ignora a tela de carregar, que dá 0) */
+    private fun fpsBaixo(): Int = synchronized(histFps) {
+        val total = histFps.sum()
+        if (total < 10) return -1
+        var acc = 0
+        for (f in histFps.indices) { acc += histFps[f]; if (acc * 20 >= total) return f }
+        -1
+    }
 
     /** o FF veio pra frente */
     fun mostra(pkg: String) {
@@ -141,7 +174,16 @@ object BarraJogo {
                 if (!adb) logUmaVez("sem-adb", "sem a conexão do NOCRY (ADB): mostra só ping e calor")
                 if (adb) {
                     fps = medeFps() ?: -1
-                    if (fps >= 0) { somaFps += fps; nFps++; if (fps < minFps) minFps = fps }
+                    if (fps >= 0) {
+                        somaFps += fps; nFps++; if (fps < minFps) minFps = fps
+                        if (fps > 0) synchronized(histFps) { histFps[minOf(fps, 240)]++ }
+                        // queda: caiu pra menos de 70% da média da partida (conta uma vez até voltar)
+                        if (nFps >= 20) {
+                            val media = somaFps / nFps
+                            if (!emQueda && fps < media * 0.7) { emQueda = true; quedas++ }
+                            else if (emQueda && fps >= media * 0.85) emQueda = false
+                        }
+                    }
                     if (t0 - ultimoPing >= 3000) { ultimoPing = t0; medePing() }
                 } else fps = -1
             } catch (t: Throwable) { NLog.add("barra", t.javaClass.simpleName) }
@@ -155,12 +197,23 @@ object BarraJogo {
         val v = view ?: return
         val p = ArrayList<String>(3)
         p.add(if (fps >= 0) "$fps FPS" else "-- FPS")
-        if (ping >= 0) p.add("$ping ms" + if (pingNet) " net" else "")
-        if (temp > 0) p.add("${temp.toInt()}°C")
+        // ping das últimas ~30 s: variação (±) e perda
+        val ult = synchronized(ultimosPings) { ultimosPings.toList() }
+        val oks = ult.filter { it >= 0 }
+        val varRec = if (oks.size >= 3) oks.zipWithNext { a, b -> Math.abs(a - b) }.average().toInt() else 0
+        val perdaRec = if (ult.size >= 5) ult.count { it < 0 } * 100 / ult.size else 0
+        if (ping >= 0) p.add("$ping ms" + (if (varRec >= 5) " ±$varRec" else "") + (if (pingNet) " net" else ""))
+        if (perdaRec > 0) p.add("perda $perdaRec%")
+        if (temp > 0) p.add("${temp.toInt()}°C" + if (temp >= 45) " QUENTE" else "")
         v.text = p.joinToString("  ")
+        if (temp >= 45 && !avisouCalor) {
+            avisouCalor = true
+            NLog.add("barra", "celular quente: ${temp.toInt()}°C")
+            try { android.widget.Toast.makeText(Sys.app, "NOCRY: celular quente (${temp.toInt()}°C). Tire a capinha ou dê uma pausa, senão o FPS cai.", android.widget.Toast.LENGTH_LONG).show() } catch (_: Throwable) {}
+        }
         v.setTextColor(when {
-            temp >= 45 || (ping >= 120) -> 0xFFFF6B6B.toInt()
-            temp >= 42 || (ping >= 80) || (fps in 0..44) -> 0xFFFFC857.toInt()
+            temp >= 45 || (ping >= 120) || perdaRec >= 20 -> 0xFFFF6B6B.toInt()
+            temp >= 42 || (ping >= 80) || (fps in 0..44) || varRec >= 30 || perdaRec > 0 -> 0xFFFFC857.toInt()
             else -> Color.WHITE
         })
     }
@@ -221,6 +274,11 @@ object BarraJogo {
         if (ms < 0) { ms = pingUm("8.8.8.8"); pingNet = ms >= 0 }
         ping = ms
         if (ms >= 0) { somaPing += ms; nPing++; if (ms > maxPing) maxPing = ms }
+        pingTent++
+        if (ms < 0) pingFalha++
+        if (ms >= 0 && ultimoOk >= 0) { somaVar += Math.abs(ms - ultimoOk); nVar++ }
+        if (ms >= 0) ultimoOk = ms
+        synchronized(ultimosPings) { ultimosPings.addLast(ms); while (ultimosPings.size > 10) ultimosPings.removeFirst() }
     }
 
     private fun pingUm(ip: String): Int {

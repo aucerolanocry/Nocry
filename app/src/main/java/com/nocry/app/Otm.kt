@@ -42,6 +42,8 @@ object Otm {
     private const val DESL_XIAOMI = "com.mi.globalminusscreen com.miui.personalassistant com.xiaomi.mi_connect_service com.miui.daemon " +
         "com.miui.analytics com.miui.msa.global com.miui.systemAdSolution com.miui.voiceassist com.miui.voicetrigger com.xiaomi.aiasst.service " +
         "com.xiaomi.aiasst.vision com.miui.hybrid com.miui.hybrid.accessory com.miui.translation.kingsoft com.xiaomi.mipicks"
+    /** desses só tenta desligar, nunca tira do usuário: o app do Google cuida do assistente e da pesquisa (voltar reinstalado bagunça isso) */
+    private const val SO_DESLIGAR = "com.google.android.googlequicksearchbox"
     private const val DESL_TODOS = "com.facebook.services com.facebook.appmanager com.facebook.system com.microsoft.appmanager " +
         "com.microsoftsdk.crossdeviceservicebroker com.google.android.googlequicksearchbox"
 
@@ -394,7 +396,7 @@ object Otm {
     private fun lerStatus(): Pair<Boolean, Int> {
         val e = estado()
         val n = e.count { it.startsWith("E|") }
-        val t = e.count { it.length > 1 && it[1] == '|' && it[0] in "EALWFGNQDHXZ" }
+        val t = e.count { it.length > 1 && it[1] == '|' && it[0] in "EALWFGNQDHXZUB" }
         return Pair(t > 0, n)
     }
 
@@ -414,6 +416,8 @@ object Otm {
                 "H" -> if (l == "H|1" && !tem("H|")) e.add(l)
                 "X" -> if (PKG_OK.matches(p[1]) && !e.contains(l)) e.add(l)
                 "Z" -> if (PKG_OK.matches(p[1]) && !e.contains(l)) e.add(l)
+                "U" -> if (PKG_OK.matches(p[1]) && !e.contains(l)) e.add(l)
+                "B" -> if (l == "B|nfc" && !e.contains(l)) e.add(l)
                 "D" -> if ((p[1] == "ON" || p[1].all { it.isDigit() }) && !e.contains(l)) e.add(l)
                 "G" -> if (p.size == 3 && NOME_OK.matches(p[1]) && (p[2] == "standard" || p[2] == "performance" || p[2] == "battery") && !tem("G|${p[1]}|")) e.add(l)
                 "A" -> if (p.size >= 3 && (p[1] in CHAVES_OK || p[1] in pmUsadas) && !tem("A|${p[1]}|")) e.add(l)
@@ -509,6 +513,7 @@ object Otm {
             "ANIM=1\nREDE=1\nEXTRA=1\nHZ=$hz\nFULL=${if (full) 1 else 0}\n" +
             "RES=${resolucaoFF().takeIf { full && it < 100 }?.let { "0." + (it / 10) } ?: ""}\nJOY=${if (full && joyose()) 1 else 0}\n" +
             "DESL=\"" + plano.desl.joinToString(" ") + "\"\n" +
+            "SODESL=\"$SO_DESLIGAR\"\n" +
             "PMK=\"" + pmUsar.joinToString(" ") + "\"\n"
         // o script do app fica guardado no celular (só as variáveis acima vão toda vez)
         val est = asset("otm_cfg.sh") + "\n" + asset("otm_aplica.sh")
@@ -524,7 +529,7 @@ object Otm {
         val res = Adb.execScriptGuardado("aplica", vars, est, 240000, "FIM") { l ->
             // cada mudança fica registrada na hora: se o NOCRY morrer no meio (limpeza da Xiaomi, travou),
             // o DESATIVAR ainda sabe o que desfazer. Antes só gravava quando o script inteiro acabava
-            if (l.length > 1 && l[1] == '|' && l[0] in "ELWFNQHXDGAZ") try { guarda(l) } catch (_: Throwable) {}
+            if (l.length > 1 && l[1] == '|' && l[0] in "ELWFNQHXDGAZUB") try { guarda(l) } catch (_: Throwable) {}
             if (l.startsWith("K|")) {
                 val p = l.substring(2)
                 val kb = kbDe[p]
@@ -614,14 +619,22 @@ object Otm {
         if (ys.isNotEmpty()) {
             deslRecusou(ys)
             val motivo = yLinhas.firstOrNull()?.split('|')?.getOrNull(2).orEmpty()
-            NLog.add("otimizacao", "o celular não deixou desligar ${ys.size} apps (não tento de novo por 7 dias)" + if (motivo.isNotBlank()) " · motivo: $motivo" else "")
+            NLog.add("otimizacao", "o celular não deixou desligar nem tirar do usuário ${ys.size} apps (não tento de novo por 7 dias)" + if (motivo.isNotBlank()) " · motivo: $motivo" else "")
         }
         lines.firstOrNull { it.startsWith("RSX|") }?.let { NLog.add("otimizacao", "resolução do FF: o celular recusou · motivo: " + it.substringAfter('|').ifBlank { "sem resposta" }) }
         if (lines.any { it == "JOY|1" }) log("• XIAOMI: LIMITE DE DESEMPENHO DOS JOGOS (JOYOSE) DESLIGADO ATÉ DESATIVAR — o celular pode esquentar mais")
         if (lines.any { it.startsWith("RS|") }) log("• FREE FIRE: RESOLUÇÃO EM ${resolucaoFF()}% (mais FPS e menos calor) — vale quando abrir o FF de novo")
         if (xs.isNotEmpty()) log("• DESLIGADOS ATÉ DESATIVAR (${xs.size}): " + xs.joinToString(", ") { nome(it) })
+        val us = lines.filter { it.startsWith("U|") }.map { it.substring(2) }.filter { PKG_OK.matches(it) }.distinct()
+        if (us.isNotEmpty()) log("• TIRADOS SÓ DO SEU USUÁRIO ATÉ DESATIVAR (${us.size}): " + us.joinToString(", ") { nome(it) } + " (o app fica guardado e volta ao desativar)")
+        if (lines.any { it == "NF|1" }) log("• NFC: DESLIGADO ATÉ DESATIVAR")
+        lines.firstOrNull { it.startsWith("CC|") }?.split('|')?.let { cc ->
+            val ganhou = ((cc.getOrNull(2)?.toLongOrNull() ?: 0L) - (cc.getOrNull(1)?.toLongOrNull() ?: 0L)) / 1024
+            log("• ARMAZENAMENTO QUASE CHEIO: LIMPEI O CACHE DOS APPS" + if (ganhou > 0) " (+$ganhou MB)" else "")
+            NLog.add("otimizacao", "armazenamento quase cheio: limpei o cache (+${maxOf(0L, ganhou)} MB)")
+        }
         // antes este aviso ficava preso no "else" da propaganda da Xiaomi e aparecia no lugar errado
-        if (ys.isNotEmpty()) log("⚠ O celular não deixou desligar: " + ys.joinToString(", ") { nome(it) } + " (a Xiaomi bloqueia no HyperOS; não tento de novo por 7 dias e a vigia não fica brigando com eles)")
+        if (ys.isNotEmpty()) log("⚠ O celular não deixou desligar: " + ys.joinToString(", ") { nome(it) } + " (nem desligar nem tirar do usuário: não tento de novo por 7 dias e a vigia não fica brigando com eles)")
         if (full && plano.sdk >= 29 && lines.none { it == "N|1" }) log("• WI-FI: o celular não deixa ligar a baixa latência pelo ADB (normal na maioria)")
         val pmOk = lines.firstOrNull { it.startsWith("PM|") }?.substringAfter('|')
         if (pmOk == "1") log("• XIAOMI: MODO DESEMPENHO LIGADO (volta ao desativar)")
@@ -657,6 +670,8 @@ object Otm {
             if (nC > 0 || frio.isNotEmpty()) marca(resV >= resT, "bloqueio dos apps ($resV/$resT)" +
                 lines.filter { it.startsWith("VN|") }.map { curto(it.substring(3)) }.takeIf { resV < resT && it.isNotEmpty() }?.let { " sem: " + it.joinToString(", ") }.orEmpty())
             if (xs.isNotEmpty()) ok.add("desligou ${xs.size} apps")
+            lines.count { it.startsWith("U|") }.let { n -> if (n > 0) ok.add("tirou do usuário $n apps") }
+            if (lines.any { it == "NF|1" }) ok.add("NFC desligado") else if (lines.any { it == "NF|0" }) nao.add("desligar o NFC")
             if (ys.isNotEmpty()) nao.add("desligar " + ys.joinToString(", ") { curto(it) })
             val recusou = lines.filter { it.startsWith("R|") }.map { it.substringAfter('|').substringAfter('.') }.filter { it.isNotEmpty() }.distinct()
             if (recusou.isNotEmpty()) nao.add("configurações: " + recusou.take(8).joinToString(", "))
@@ -709,6 +724,8 @@ object Otm {
         var local = 0
         var hiPerf = 0
         val xLiga = ArrayList<String>()
+        val uLiga = ArrayList<String>()
+        var nfcLiga = 0
         val oRes = ArrayList<String>()
         val zRes = ArrayList<String>()
         var dSaver = 0
@@ -733,6 +750,8 @@ object Otm {
                 "X" -> if (p.size >= 2 && PKG_OK.matches(p[1])) xLiga.add(p[1])
                 "O" -> if (p.size >= 3 && PKG_OK.matches(p[1]) && RES_OK.matches(p[2])) oRes.add("${p[1]}#${p[2]}")
                 "Z" -> if (p.size >= 2 && PKG_OK.matches(p[1])) zRes.add(p[1])
+                "U" -> if (p.size >= 2 && PKG_OK.matches(p[1])) uLiga.add(p[1])
+                "B" -> if (l == "B|nfc") nfcLiga = 1
                 "D" -> if (p.size >= 2) { if (p[1] == "ON") dSaver = 1 else if (p[1].all { it.isDigit() }) dUids.add(p[1]) }
             }
         }
@@ -745,7 +764,8 @@ object Otm {
             "DSAVER=$dSaver\nDUIDS=\"" + dUids.joinToString(" ") + "\"\n" +
             "ORES=\"" + oRes.joinToString(" ") + "\"\n" +
             "PMOK=\"" + pmUsadas.joinToString(" ") + "\"\n" +
-            "ZRES=\"" + zRes.distinct().joinToString(" ") + "\"\n"
+            "ZRES=\"" + zRes.distinct().joinToString(" ") + "\"\n" +
+            "ULIGA=\"" + uLiga.distinct().joinToString(" ") + "\"\nNFCLIGA=$nfcLiga\n"
         val est = asset("otm_cfg.sh") + "\n" + asset("otm_desfaz.sh")
         log("DESFAZENDO...")
         desfazFull(log)
@@ -853,14 +873,14 @@ object Otm {
 
     /** os que o celular não deixou desligar: não tenta de novo por 7 dias (no HyperOS a Xiaomi bloqueia; só gastava tempo) */
     private fun deslRecusados(): Set<String> {
-        if (System.currentTimeMillis() - Prefs.lerNum("otm_desl_nao_t", 0L) > 7L * 24 * 3600 * 1000) return emptySet()
-        return lerLinhas("otm_desl_nao").filter { PKG_OK.matches(it) }.toSet()
+        if (System.currentTimeMillis() - Prefs.lerNum("otm_desl_nao2_t", 0L) > 7L * 24 * 3600 * 1000) return emptySet()
+        return lerLinhas("otm_desl_nao2").filter { PKG_OK.matches(it) }.toSet()
     }
     private fun deslRecusou(l: List<String>) {
         if (l.isEmpty()) return
         val antes = deslRecusados()
-        gravar("otm_desl_nao", (antes + l).distinct())
-        if (antes.isEmpty()) Prefs.gravaNum("otm_desl_nao_t", System.currentTimeMillis())
+        gravar("otm_desl_nao2", (antes + l).distinct())
+        if (antes.isEmpty()) Prefs.gravaNum("otm_desl_nao2_t", System.currentTimeMillis())
     }
 
     fun pmChaves(): List<String> = lerLinhas("otm_pm").filter { l ->
@@ -1071,9 +1091,13 @@ object OtmVigia {
     private val voltas = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val quietos: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     @Volatile private var foraDesde = 0L
+    @Volatile private var fechouVezes = 0
 
     /** começa de novo (nova ativação ou saiu do FF) */
-    fun zera() { voltas.clear(); quietos.clear(); foraDesde = 0L }
+    fun zera() { voltas.clear(); quietos.clear(); foraDesde = 0L; fechouVezes = 0 }
+
+    /** o que a vigia fez na última partida (aparece na tela da Otimização) */
+    fun resumo(): String? = Prefs.extraTxt("vigia_resumo")?.takeIf { it.isNotBlank() }
 
     fun tick() {      // só o serviço chama (uma linha só)
         if (!Prefs.otmVigia) return
@@ -1108,6 +1132,12 @@ object OtmVigia {
         quietos.addAll(quieto)
         if (fechou.isNotEmpty()) NLog.add("otm-vigia", "voltaram e fechei de novo: " + fechou.joinToString(", ") { Otm.nome(it) })
         if (quieto.isNotEmpty()) NLog.add("otm-vigia", "voltaram de novo, deixei quietos até sair do FF (o celular reabre sozinho): " + quieto.joinToString(", ") { Otm.nome(it) })
+        if (fechou.isNotEmpty() || quieto.isNotEmpty()) {
+            fechouVezes += fechou.size
+            val hora = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())
+            Prefs.extraTxt("vigia_resumo", "Última partida ($hora): fechou de novo $fechouVezes vez" + (if (fechouVezes == 1) "" else "es") +
+                (if (quietos.isNotEmpty()) " · deixou quietos (o celular reabre sozinho): " + quietos.joinToString(", ") { Otm.curto(it) } else ""))
+        }
     }
 }
 

@@ -109,11 +109,15 @@ f_hi() {      # Wi-Fi em alto desempenho (so se o celular aceitar)
   r=$(cmd wifi force-hi-perf-mode enabled </dev/null 2>&1)
   case "$r" in *nknown*|*xception*|*rror*|*nvalid*|*"Can't find"*|*ermission*|*ailure*|*"not allowed"*|*"does not have"*|*rivileg*|*"Failed transaction"*) ;; *) echo "H|1" ;; esac
 }
-f_d1() {      # desliga um app e anota a resposta do celular (pra saber por que recusou)
+f_d1() {      # desliga um app; se o celular nao deixar (HyperOS), tira so do seu usuario: o app fica guardado e volta ao desativar
   o=$(pm disable-user --user 0 "$1" </dev/null 2>&1 | tr -d '\r|')
-  r=$(printf '%s\n' "$o" | grep -m 1 -E '[A-Za-z]Exception: |Error: |Failure' | sed 's/^.*Exception: //' | cut -c1-90)
-  [ -n "$r" ] || r=$(printf '%s\n' "$o" | grep -v '^ *$' | tail -n 1 | cut -c1-90)
-  echo "$1|$r" >> "$PD/desl"
+  case "$o" in *"new state: disabled"*) echo "$1|ok" >> "$PD/desl"; return ;; esac
+  pm list packages -d </dev/null 2>/dev/null | grep -qx "package:$1" && { echo "$1|ok" >> "$PD/desl"; return; }
+  r=$(printf '%s\n' "$o" | grep -m 1 -E '[A-Za-z]Exception: |Error: |Failure' | sed 's/^.*Exception: //' | cut -c1-70)
+  [ -n "$r" ] || r=$(printf '%s\n' "$o" | grep -v '^ *$' | tail -n 1 | cut -c1-70)
+  case " $SODESL " in *" $1 "*) echo "$1|$r" >> "$PD/desl"; return ;; esac      # esses nunca saem do usuario (o app do Google e o assistente)
+  u=$(pm uninstall -k --user 0 "$1" </dev/null 2>&1 | tr -d '\r|' | grep -v '^ *$' | tail -n 1 | cut -c1-60)
+  case "$u" in *Success*) echo "$1|U" >> "$PD/desl" ;; *) echo "$1|$r / ${u:-sem resposta}" >> "$PD/desl" ;; esac
 }
 f_desl() {      # FULL: apps que voltam sozinhos e nao fazem falta no jogo ficam DESLIGADOS ate desativar (so os da lista segura)
   dis=$(pm list packages -d </dev/null 2>/dev/null)
@@ -124,9 +128,32 @@ f_desl() {      # FULL: apps que voltam sozinhos e nao fazem falta no jogo ficam
   done
   wait
   dis=$(pm list packages -d </dev/null 2>/dev/null)
+  ins=$(pm list packages </dev/null 2>/dev/null)
   [ -s "$PD/desl" ] && while IFS='|' read p r; do
-    case "$NL$dis$NL" in *"${NL}package:$p$NL"*) echo "X|$p" ;; *) echo "Y|$p|$r" ;; esac      # Y = o celular nao deixou desligar
+    case "$NL$dis$NL" in *"${NL}package:$p$NL"*) echo "X|$p"; continue ;; esac
+    if [ "$r" = U ]; then      # U = saiu so do seu usuario (volta com install-existing)
+      case "$NL$ins$NL" in *"${NL}package:$p$NL"*) echo "Y|$p|continuou instalado" ;; *) echo "U|$p" ;; esac
+      continue
+    fi
+    echo "Y|$p|$r"      # Y = o celular nao deixou de jeito nenhum
   done < "$PD/desl"
+}
+f_nfc() {      # FULL: NFC desligado ate desativar (o jogo nao usa); se ja estava desligado, nao mexe
+  st=$(dumpsys nfc </dev/null 2>/dev/null | grep -m 1 'mState=')
+  case "$st" in *"mState=on"*) ;; *) return ;; esac
+  svc nfc disable </dev/null >/dev/null 2>&1
+  sleep 1
+  case "$(dumpsys nfc </dev/null 2>/dev/null | grep -m 1 'mState=')" in *"mState=on"*) echo "NF|0" ;; *) echo "B|nfc"; echo "NF|1" ;; esac
+}
+f_cache() {      # FULL: armazenamento quase cheio (90% ou mais) deixa o celular lento: limpa o cache dos apps
+  set -- $(df /data </dev/null 2>/dev/null | tail -n 1 | tr -s ' ')
+  tot=$2; liv=$4
+  case "$tot$liv" in ''|*[!0-9]*) return ;; esac
+  [ "$tot" -gt 0 ] || return
+  [ $((liv * 100 / tot)) -lt 10 ] || return
+  pm trim-caches 999999999999 </dev/null >/dev/null 2>&1
+  set -- $(df /data </dev/null 2>/dev/null | tail -n 1 | tr -s ' ')
+  echo "CC|$liv|$4"
 }
 f_pm() {      # Xiaomi: modo desempenho (as chaves que o NOCRY descobriu no seu celular). Volta ao desativar
   ok=1
@@ -194,6 +221,8 @@ if [ "${FULL:-0}" = 1 ]; then      # FULL: tudo que e real e volta ao desativar 
   if [ "$SDK" -ge 30 ]; then par f_mc; par f_loc; fi
   par f_hi
   [ -n "$DESL" ] && [ -n "$PD" ] && par f_desl
+  par f_nfc
+  par f_cache
   [ -n "$PMK" ] && par f_pm
   par f_net
   [ "$SDK" -ge 29 ] && par f_lat

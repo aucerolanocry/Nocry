@@ -97,6 +97,7 @@ class OtmScreen(a: MainActivity) : Screen(a) {
             Ui.chip(c, "CONGELADOS", if (on) st.second.toString() else "0", if (on) true else null)
         ), Ui.lp(top = 16, c = c))
         add(hero, 12)
+        if (on && Prefs.otmNivel == "full") OtmVigia.resumo()?.let { add(Ui.dica(c, "Vigia · $it", Ui.Dica.INFO), 8) }
 
         add(Ui.button(c, "configurar tudo pra mim", Ui.Kind.PRIMARY, R.drawable.ic_bolt) {
             act.abre(RunScreen(act, "Configurando") { log -> AutoConfig.rodar(log) })
@@ -113,7 +114,7 @@ class OtmScreen(a: MainActivity) : Screen(a) {
             redesenha()
         }, 8)
         add(Ui.dica(c, if (full)
-            "FULL: fecha e congela tudo, até mensagens e apps do sistema, e desliga até desativar os que voltam sozinhos (App Vault, Facebook, app do Google...). Com o FF aberto, a vigia fecha de novo o que voltar. Desliga localização, notificações por cima e dados móveis em 2º plano (menos FF e NOCRY). WhatsApp e cia só avisam depois que desativar."
+            "FULL: fecha e congela tudo, até mensagens e apps do sistema, e desliga (ou tira só do seu usuário) até desativar os que voltam sozinhos (App Vault, Facebook, app do Google...), além do NFC. Com o FF aberto, a vigia fecha de novo o que voltar. Desliga localização, notificações por cima e dados móveis em 2º plano (menos FF e NOCRY). WhatsApp e cia só avisam depois que desativar."
             else "NORMAL: fecha e congela os apps que você instalou e o lixo do Google/Xiaomi. Mensagens (WhatsApp etc.) continuam avisando.",
             if (full) Ui.Dica.AVISO else Ui.Dica.INFO), 8)
         if (full) {
@@ -178,17 +179,18 @@ class OtmScreen(a: MainActivity) : Screen(a) {
         add(Ui.grupo(c, "ferramentas", listOf(
             Ui.item(c, "Ver o que vai fechar", "o que fecha, o que fica protegido e por quê", R.drawable.ic_eye) { act.abre(OtmVerScreen(act)) },
             Ui.item(c, "Proteger app", "escolha o que nunca fecha", R.drawable.ic_shield) { act.abre(OtmProtegerScreen(act)) },
-            *(if (ehXiaomi()) arrayOf<View>(Ui.item(c, "Toque do Game Turbo (Xiaomi)", "o que mais melhora o toque no Xiaomi: só liga por lá", R.drawable.ic_gamepad) {
-                Ui.dialogConfirma(act, "TOQUE NO GAME TURBO",
-                    "A taxa de resposta ao toque do Xiaomi só liga pelo Game Turbo (o ADB não alcança). No Segurança:\n\n" +
-                        "1. Game Turbo → Free Fire → configurações\n" +
+            *(if (ehXiaomi()) arrayOf<View>(Ui.item(c, "Game Turbo da Xiaomi", "toque, imagem e quadros: o que só liga por lá (o ADB não alcança)", R.drawable.ic_gamepad) {
+                Ui.dialogConfirma(act, "GAME TURBO DA XIAOMI",
+                    "O toque, a melhoria de imagem e o gerador de quadros do Xiaomi só ligam pelo Game Turbo. Toque em ABRIR e:\n\n" +
+                        "1. Escolha o Free Fire (se não estiver na lista, toque em + e adicione)\n" +
                         "2. Aumentar a taxa de resposta ao toque: LIGADO\n" +
                         "3. Controles de toque aprimorados / resposta rápida ao toque: LIGADO\n" +
                         "4. Modo de desempenho: DESEMPENHO\n" +
-                        "5. Otimização de Wi-Fi: LIGADO\n\n" +
-                        "Os nomes mudam um pouco em cada versão.", "ABRIR") {
-                    val i = act.packageManager.getLaunchIntentForPackage("com.miui.securitycenter")
-                    if (i != null) act.startActivity(i) else Ui.toast(act, "NÃO ACHEI O APP SEGURANÇA")
+                        "5. Otimização de Wi-Fi: LIGADO\n" +
+                        "6. Super resolução / Aprimorar imagem: LIGADO, se aparecer\n" +
+                        "7. Gerador de quadros / Taxa de quadros: LIGADO, se aparecer (deixa mais liso, mas esquenta mais)\n\n" +
+                        "Os nomes mudam em cada versão e nem todo celular tem os itens 6 e 7.", "ABRIR") {
+                    abreGameTurbo(act)
                 }
             }) else emptyArray<View>()),
             Ui.item(c, "Limpar cache dos apps", "libera armazenamento (cada app refaz o seu cache)", R.drawable.ic_xcircle) {
@@ -214,6 +216,20 @@ class OtmScreen(a: MainActivity) : Screen(a) {
         add(Ui.dica(c, "O automático e a vigia do FULL rodam com o NOCRY em segundo plano (fica uma notificação). Trave o NOCRY nos recentes (cadeado) pra Xiaomi não fechar ele.", Ui.Dica.INFO), 10)
 
     }
+}
+
+/** abre o Game Turbo da Xiaomi (o nome da tela muda entre MIUI e HyperOS: tenta os conhecidos e, por último, o app Segurança) */
+private fun abreGameTurbo(act: MainActivity) {
+    val tentativas = listOfNotNull(
+        Intent("com.miui.gamebooster.action.ACCESS_MAINACTIVITY"),
+        Intent().setClassName("com.miui.securitycenter", "com.miui.gamebooster.ui.GameBoosterMainActivity"),
+        Intent().setClassName("com.miui.securitycenter", "com.miui.gamebooster.GameBoosterMainActivity"),
+        act.packageManager.getLaunchIntentForPackage("com.miui.securitycenter")
+    )
+    for (i in tentativas) {
+        try { act.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (_: Throwable) {}
+    }
+    Ui.toast(act, "ABRA O APP SEGURANÇA → GAME TURBO")
 }
 
 /** abre a tela de Bateria (onde fica o modo Desempenho da Xiaomi) */

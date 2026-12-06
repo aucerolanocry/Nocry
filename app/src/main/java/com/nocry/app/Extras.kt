@@ -292,6 +292,7 @@ object Partida {
         BarraJogo.inicia()
         BarraJogo.mostra(p)
         NLog.add("partida", "Free Fire abriu")
+        Bg.io { try { AvisoJogo.confere(p) } catch (_: Throwable) {} }
         Comunidade.versao++
     }
 
@@ -313,8 +314,14 @@ object Partida {
         // FPS e ping medidos pela barra no jogo (só quando ela estava ligada)
         BarraJogo.resumo().let { r ->
             if (r[0] >= 0) o.put("fps", r[0]).put("fpsMin", r[1])
+            if (r[4] >= 0) o.put("fpsBaixo", r[4])
+            if (r[5] >= 0) o.put("quedas", r[5])
             if (r[2] >= 0) o.put("ping", r[2]).put("pingMax", r[3])
+            if (r[6] >= 0) o.put("pingVar", r[6])
+            if (r[7] >= 0) o.put("perda", r[7])
         }
+        // pra comparar o FPS com e sem a otimização
+        o.put("otm", if (Otm.estado().isNotEmpty()) (if (Prefs.otmNivel == "full") "full" else "normal") else "")
         // retrospectiva do ano: a lista guarda só as últimas 30, então conta à parte
         try { Retro.semeia(); Retro.contaPartida(inicio, dur) } catch (_: Throwable) {}
         val lista = lista()
@@ -336,9 +343,76 @@ object Partida {
         val t = o.optDouble("temp", 0.0)
         if (t > 0) p.add("Calor máx. ${t.toInt()}°C" + if (t >= 43) " ⚠ alto" else "")
         p.add(if (o.optBoolean("memBaixa")) "Memória apertada" else "Memória ok")
-        if (o.has("fps")) p.add("FPS médio ${o.optInt("fps")} (mín. ${o.optInt("fpsMin")})")
-        if (o.has("ping")) p.add("Ping médio ${o.optInt("ping")} ms")
+        if (o.has("fps")) p.add("FPS médio ${o.optInt("fps")}" + (if (o.has("fpsBaixo")) " (baixo ${o.optInt("fpsBaixo")})" else " (mín. ${o.optInt("fpsMin")})") +
+            o.optInt("quedas", -1).let { q -> if (q > 0) " · $q queda(s)" else "" })
+        if (o.has("ping")) p.add("Ping médio ${o.optInt("ping")} ms" + o.optInt("perda", -1).let { pd -> if (pd > 0) " · perda $pd%" else "" })
         return p.joinToString(" · ")
+    }
+}
+
+/**
+ * Avisos rápidos quando o Free Fire abre (cada um no máximo de tempos em tempos, o FF abre e fecha muito):
+ * fone Bluetooth (som atrasado), carregando e quente, Wi-Fi 2.4 GHz e "o FF atualizou" (conferir sensibilidade e pasta).
+ */
+object AvisoJogo {
+    private const val ID = 7203
+    private val main = Handler(Looper.getMainLooper())
+
+    fun ligado(): Boolean = Prefs.lerNum("avisos_ff", 1L) == 1L
+    fun liga(v: Boolean) = Prefs.gravaNum("avisos_ff", if (v) 1L else 0L)
+
+    fun confere(pkg: String) {
+        if (!ligado()) return
+        val app = Sys.app
+        val avisos = ArrayList<String>()
+        val agora = System.currentTimeMillis()
+        fun pode(chave: String, intervaloMs: Long): Boolean {
+            if (agora - Prefs.lerNum("aviso_ff_$chave", 0L) < intervaloMs) return false
+            Prefs.gravaNum("aviso_ff_$chave", agora)
+            return true
+        }
+        // o FF atualizou desde a última vez
+        try {
+            val pi = app.packageManager.getPackageInfo(pkg, 0)
+            val v = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+            val chave = "ff_versao_" + (if (pkg.endsWith("max")) "max" else "normal")
+            val antes = Prefs.lerNum(chave, 0L)
+            if (antes != v) {
+                Prefs.gravaNum(chave, v)
+                if (antes != 0L) avisos.add("O Free Fire atualizou (${pi.versionName}): confira a sensibilidade e se a pasta continua certa.")
+            }
+        } catch (_: Throwable) {}
+        // fone Bluetooth: o som dos passos chega atrasado
+        try {
+            val am = app.getSystemService(android.media.AudioManager::class.java)
+            val tipos = mutableSetOf(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+            if (Build.VERSION.SDK_INT >= 31) { tipos.add(android.media.AudioDeviceInfo.TYPE_BLE_HEADSET); tipos.add(android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER) }
+            val bt = am?.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)?.any { it.type in tipos } == true
+            if (bt && pode("bt", 2 * 3600_000L)) avisos.add("Fone Bluetooth ligado: o som dos passos chega atrasado. Com fio é melhor.")
+        } catch (_: Throwable) {}
+        // carregando e já quente
+        try {
+            val i = app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val tomada = (i?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+            val t = (i?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
+            if (tomada && t >= 40f && pode("quente", 3600_000L))
+                avisos.add("Carregando e já em ${t.toInt()}°C: o celular esquenta mais e o FPS pode cair. Se der, jogue fora da tomada.")
+        } catch (_: Throwable) {}
+        // Wi-Fi 2.4 GHz: mais lotado, o ping pula mais
+        try {
+            val cm = app.getSystemService(ConnectivityManager::class.java)
+            val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                @Suppress("DEPRECATION")
+                val f = app.getSystemService(android.net.wifi.WifiManager::class.java)?.connectionInfo?.frequency ?: 0
+                if (f in 2400..2500 && pode("wifi24", 6 * 3600_000L))
+                    avisos.add("Wi-Fi 2.4 GHz: se o roteador tiver rede 5 GHz, use ela. O ping fica mais estável.")
+            }
+        } catch (_: Throwable) {}
+        if (avisos.isEmpty()) return
+        NLog.add("partida", "avisos ao abrir o FF: " + avisos.joinToString(" | ") { it.substringBefore(':') })
+        Comunidade.notifica(app, ID, "Antes de jogar", avisos.joinToString("\n"), "partidas")
+        main.post { try { android.widget.Toast.makeText(app, "NOCRY: " + avisos.first(), android.widget.Toast.LENGTH_LONG).show() } catch (_: Throwable) {} }
     }
 }
 
@@ -1228,8 +1302,35 @@ class RankScreen(a: MainActivity) : Screen(a) {
 // ---------------------------------------------------------------- PARTIDAS (relatórios)
 class PartidasScreen(a: MainActivity) : Screen(a) {
     override val titulo = "Partidas"
-    override fun key(): String = "${Comunidade.versao}|${Partida.jogando}|${Sys.acessibilidadeLigada()}|${KeyService.ativo}|${Prefs.lerNum("partida_notif", 1L)}|${BarraJogo.ligada()}"
+    override fun key(): String = "${Comunidade.versao}|${Partida.jogando}|${Sys.acessibilidadeLigada()}|${KeyService.ativo}|${Prefs.lerNum("partida_notif", 1L)}|${BarraJogo.ligada()}|${AvisoJogo.ligado()}"
     private var religandoAcc = false
+
+    /** FPS médio das partidas com o FULL ligado e sem otimização (só aparece quando já tem partida com FPS medido) */
+    private fun comparaOtm(l: org.json.JSONArray): View? {
+        val com = ArrayList<org.json.JSONObject>(); val sem = ArrayList<org.json.JSONObject>()
+        for (i in 0 until l.length()) {
+            val o = l.optJSONObject(i) ?: continue
+            if (!o.has("fps")) continue
+            when (o.optString("otm")) { "full" -> com.add(o); "" -> if (o.has("otm")) sem.add(o) }
+        }
+        if (com.isEmpty() && sem.isEmpty()) return null
+        val c = act
+        fun media(x: List<org.json.JSONObject>, k: String) = x.filter { it.has(k) }.map { it.optInt(k) }.let { if (it.isEmpty()) -1 else it.average().toInt() }
+        fun texto(x: List<org.json.JSONObject>) = if (x.isEmpty()) "ainda sem partida" else
+            "média ${media(x, "fps")} FPS" + media(x, "fpsBaixo").let { b -> if (b >= 0) " · baixo $b" else "" } + " (${x.size} partida" + (if (x.size == 1) ")" else "s)")
+        val k = Ui.card(c)
+        k.addView(linhaValor(c, "Com o FULL", texto(com)))
+        k.addView(linhaValor(c, "Sem otimização", texto(sem)), Ui.lp(top = 6, c = c))
+        val mc = media(com, "fps"); val ms = media(sem, "fps")
+        val conclusao = when {
+            com.isEmpty() || sem.isEmpty() -> "Jogue pelo menos uma partida com o FULL e uma sem, com a barra no jogo ligada, pra comparar."
+            mc - ms >= 3 -> "No seu celular o FULL deu +${mc - ms} FPS de média."
+            ms - mc >= 3 -> "Nessas partidas o FPS ficou ${ms - mc} mais baixo com o FULL. Jogue mais algumas pra ter certeza (mapa e horário mudam muito)."
+            else -> "Quase igual por enquanto. O FULL ajuda mais nas quedas e no calor; jogue mais partidas pra ver."
+        }
+        k.addView(Ui.text(c, conclusao, 11.5f, Ui.MUTED), Ui.lp(top = 8, c = c))
+        return k
+    }
 
     override fun render() {
         limpa()
@@ -1261,7 +1362,11 @@ class PartidasScreen(a: MainActivity) : Screen(a) {
         add(Ui.toggle(c, "Barra no jogo: FPS, ping e calor", "Uma faixa pequena no canto do Free Fire, atualizando a cada segundo. O FPS precisa da conexão do NOCRY ligada. Não pega toque.", BarraJogo.ligada()) {
             BarraJogo.liga(it); redesenha()
         }, 8)
+        add(Ui.toggle(c, "Avisos ao abrir o FF", "Fone Bluetooth (som atrasado), carregando e quente, Wi-Fi 2.4 GHz e quando o FF atualizar (conferir a sensibilidade)", AvisoJogo.ligado()) {
+            AvisoJogo.liga(it); redesenha()
+        }, 8)
         val l = Partida.lista()
+        comparaOtm(l)?.let { add(Ui.secao(c, "com e sem FULL"), 20); add(it, 8) }
         add(Ui.secao(c, "últimas partidas"), 20)
         if (l.length() == 0) { add(Ui.dica(c, "Nenhuma partida ainda. Jogue um pouco e feche o Free Fire.", Ui.Dica.INFO), 10); return }
         for (i in l.length() - 1 downTo 0) {
@@ -1273,8 +1378,17 @@ class PartidasScreen(a: MainActivity) : Screen(a) {
             if (b0 >= 0 && b1 >= 0) k.addView(linhaValor(c, "Bateria", "$b0% → $b1% (−${b0 - b1}%)", if (b0 - b1 >= 25) Ui.WARN else Ui.TEXT), Ui.lp(top = 8, c = c))
             val t = o.optDouble("temp", 0.0)
             if (t > 0) k.addView(linhaValor(c, "Calor máximo", "${t.toInt()}°C" + if (t >= 43) " · alto" else "", if (t >= 43) Ui.BAD else Ui.TEXT), Ui.lp(top = 6, c = c))
-            if (o.has("fps")) k.addView(linhaValor(c, "FPS", "média ${o.optInt("fps")} · mín. ${o.optInt("fpsMin")}", if (o.optInt("fps") < 45) Ui.WARN else Ui.TEXT), Ui.lp(top = 6, c = c))
-            if (o.has("ping")) k.addView(linhaValor(c, "Ping", "média ${o.optInt("ping")} ms · pico ${o.optInt("pingMax")} ms", if (o.optInt("ping") >= 80) Ui.WARN else Ui.TEXT), Ui.lp(top = 6, c = c))
+            if (o.has("fps")) k.addView(linhaValor(c, "FPS",
+                "média ${o.optInt("fps")} · " + (if (o.has("fpsBaixo")) "baixo ${o.optInt("fpsBaixo")}" else "mín. ${o.optInt("fpsMin")}") +
+                    o.optInt("quedas", -1).let { q -> if (q >= 0) " · $q queda" + (if (q == 1) "" else "s") else "" },
+                if (o.optInt("fps") < 45 || o.optInt("quedas", 0) >= 5) Ui.WARN else Ui.TEXT), Ui.lp(top = 6, c = c))
+            when (o.optString("otm")) {
+                "full" -> k.addView(linhaValor(c, "Otimização", "FULL ligada", Ui.TEXT), Ui.lp(top = 6, c = c))
+                "normal" -> k.addView(linhaValor(c, "Otimização", "normal ligada", Ui.TEXT), Ui.lp(top = 6, c = c))
+            }
+            if (o.has("ping")) k.addView(linhaValor(c, "Ping", "média ${o.optInt("ping")} ms · pico ${o.optInt("pingMax")} ms" +
+                o.optInt("pingVar", -1).let { v -> if (v >= 0) " · pula ±$v" else "" } + o.optInt("perda", -1).let { pd -> if (pd > 0) " · perda $pd%" else "" },
+                if (o.optInt("ping") >= 80 || o.optInt("perda", 0) > 0) Ui.WARN else Ui.TEXT), Ui.lp(top = 6, c = c))
             k.addView(linhaValor(c, "Memória", if (o.optBoolean("memBaixa")) "apertada" else "ok" + o.optLong("memMb", -1).let { m -> if (m > 0) " (mín. $m MB livres)" else "" },
                 if (o.optBoolean("memBaixa")) Ui.WARN else Ui.TEXT), Ui.lp(top = 6, c = c))
             val comp = Ui.text(c, "compartilhar", 11f, Theme.luz1(), true)
