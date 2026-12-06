@@ -489,14 +489,14 @@ object WaBot {
  */
 class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
     override val titulo = "Bot do WhatsApp"
-    private var aba = abaInicial.coerceIn(0, 2)
+    private var abaVista = abaInicial.coerceIn(0, 2)
     private var digitado: String? = null
     /** o modelo de sala aberto na aba Salas ("" = normal) */
     private var modelo = ""
     private var mais = false
 
     override fun key(): String =
-        "$aba|${WaBot.versao}|${WaBot.estado}|${WaBot.codigo}|${WaBot.vivo()}|${WaBot.temPermissao(act)}|" +
+        "$abaVista|${WaBot.versao}|${WaBot.estado}|${WaBot.codigo}|${WaBot.vivo()}|${WaBot.temPermissao(act)}|" +
             "${SalaBot.versao}|${SalaBot.rodando}|${SalaBot.gravando}|${SalaBot.estado}"
 
     override fun aoMostrar() {
@@ -506,7 +506,7 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
         if (License.isOwner()) WaBot.garantir(act)
     }
 
-    private fun irPra(n: Int) { aba = n; mais = false; redesenha() }
+    private fun irPra(n: Int) { abaVista = n; mais = false; redesenha() }
 
     override fun render() {
         limpa()
@@ -514,8 +514,8 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
         cabecalho(titulo, "Um ADM manda .cs no grupo e o NOCRY cria a sala no FF e responde com o ID e a senha.")
         if (!License.isOwner() && !BuildConfig.PREVIEW) { add(Ui.dica(c, "Só o dono usa essa função.", Ui.Dica.AVISO), 14); return }
         val nomes = listOf("Bot", "Salas", "Mensagens")
-        add(Ui.chips(c, *nomes.mapIndexed { i, n -> Ui.button(c, n, if (i == aba) Ui.Kind.PRIMARY else Ui.Kind.GHOST) { irPra(i) } }.toTypedArray()), 12)
-        when (aba) {
+        add(Ui.chips(c, *nomes.mapIndexed { i, n -> Ui.button(c, n, if (i == abaVista) Ui.Kind.PRIMARY else Ui.Kind.GHOST) { irPra(i) } }.toTypedArray()), 12)
+        when (abaVista) {
             0 -> abaBot()
             1 -> abaSalas()
             else -> abaMensagens()
