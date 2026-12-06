@@ -388,7 +388,9 @@ object SalaBot {
                 if (!j.optBoolean("ok")) { estado = "Não achei o ID da sala no print: os toques não chegaram na sala. Veja abaixo como a tela ficou."; return@Thread }
                 val senhaLida = j.optString("senha").ifEmpty { senha }
                 res = JSONObject().put("id", j.optString("id")).put("senha", senhaLida)
-                Loja.copiar(app, "ID da sala", j.optString("id"))
+                // copiar mostra um aviso na tela: só pode na linha da tela (aqui travava e a notificação não saía)
+                val idLido = j.optString("id")
+                Bg.ui { Loja.copiar(app, "ID da sala", idLido) }
                 Comunidade.notifica(app, ID_NOTIF, "Sala criada · ID ${j.optString("id")}", if (senhaLida.isNotEmpty()) "Senha: $senhaLida · o ID já foi copiado" else "O ID já foi copiado", "sala")
                 Prefs.extraTxt("sala_ultima", res.toString())
                 estado = "Sala criada: ID ${j.optString("id")}" + if (senhaLida.isNotEmpty()) " · senha $senhaLida" else ""

@@ -42,23 +42,47 @@ let versaoNumero = -1
 let codigos = 0          // códigos pedidos sem ninguém digitar
 let parado = false       // esperando o dono pedir outro código no NOCRY
 let saindo = false       // o dono mandou desconectar: não conecta de novo
+let aberto = false       // conectado no WhatsApp agora
 const metaCache = new Map()      // grupo -> { meta, em }
+const nomes = new Map()          // grupo -> nome (a lista que o NOCRY mostra)
+let ultimaLista = 0              // pedir a lista toda de grupos é caro: o WhatsApp bloqueia quem pede demais
+
+const dorme = (ms) => new Promise(r => setTimeout(r, ms))
 
 async function grupoMeta(jid) {
   const c = metaCache.get(jid)
   if (c && Date.now() - c.em < 60_000) return c.meta
-  const meta = await sock.groupMetadata(jid)
-  metaCache.set(jid, { meta, em: Date.now() })
-  return meta
+  try {
+    const meta = await sock.groupMetadata(jid)
+    metaCache.set(jid, { meta, em: Date.now() })
+    return meta
+  } catch (e) {
+    if (c) return c.meta          // sem resposta agora: usa a última lista de ADMs que tinha
+    throw e
+  }
 }
 
+// só manda depois de ter a lista inteira uma vez (senão apagaria os grupos que o NOCRY já conhece)
+let temLista = false
+const enviarNomes = () => temLista ? nocry('/grupos', { grupos: [...nomes].map(([id, nome]) => ({ id, nome })) }).catch(() => {}) : null
+
+/** a lista toda só na 1ª conexão e no máximo a cada 20 min; mudanças chegam pelos avisos do WhatsApp */
 async function mandarGrupos() {
+  if (Date.now() - ultimaLista < 20 * 60_000) return
+  ultimaLista = Date.now()
   try {
     const todos = await sock.groupFetchAllParticipating()
-    const grupos = Object.values(todos).map(g => ({ id: g.id, nome: g.subject || g.id }))
-    for (const g of Object.values(todos)) metaCache.set(g.id, { meta: g, em: Date.now() })
-    await nocry('/grupos', { grupos })
-  } catch (e) { log('não consegui ler os grupos: ' + e.message) }
+    nomes.clear()
+    for (const g of Object.values(todos)) {
+      nomes.set(g.id, g.subject || g.id)
+      metaCache.set(g.id, { meta: g, em: Date.now() })
+    }
+    temLista = true
+    await enviarNomes()
+  } catch (e) {
+    log('não consegui ler os grupos: ' + e.message)
+    ultimaLista = Date.now() - 15 * 60_000     // tenta de novo em uns 5 min
+  }
 }
 
 function ehAdm(meta, quem, alt) {
@@ -71,8 +95,22 @@ function ehAdm(meta, quem, alt) {
 const fila = []
 let criando = false
 
+/** responde no grupo: se a conexão caiu, espera voltar (até 1 min) e tenta de novo, até 3 vezes */
 async function responder(jid, texto, m) {
-  try { await sock.sendMessage(jid, { text: texto }, { quoted: m }) } catch (e) { log('não consegui responder: ' + e.message) }
+  for (let i = 1; i <= 3; i++) {
+    const fim = Date.now() + 60_000
+    while (!aberto && Date.now() < fim) await dorme(1000)
+    if (!aberto) continue
+    try {
+      await sock.sendMessage(jid, { text: texto }, { quoted: m })
+      if (i > 1) log(`respondi no grupo na ${i}ª tentativa`)
+      return
+    } catch (e) {
+      log(`não consegui responder (${i}ª tentativa): ${e.message}`)
+      await dorme(4000)
+    }
+  }
+  log('desisti de responder no grupo depois de 3 tentativas')
 }
 
 async function proxima() {
@@ -144,10 +182,12 @@ async function conectar() {
       } catch (e) { pediuCodigo = false; estado('erro', { msg: 'não consegui o código: ' + e.message }) }
     }
     if (connection === 'open') {
+      aberto = true
       estado('conectado', { eu: (sock.user?.id || '').split(':')[0].split('@')[0] })
       mandarGrupos()
     }
     if (connection === 'close') {
+      aberto = false
       const cod = lastDisconnect?.error?.output?.statusCode
       if (saindo) return
       if (cod === DisconnectReason.loggedOut) {
@@ -172,8 +212,16 @@ async function conectar() {
     }
   })
   sock.ev.on('group-participants.update', (ev) => metaCache.delete(ev.id))
-  sock.ev.on('groups.update', () => { clearTimeout(conectar.tg); conectar.tg = setTimeout(mandarGrupos, 5000) })
-  sock.ev.on('groups.upsert', () => { clearTimeout(conectar.tg); conectar.tg = setTimeout(mandarGrupos, 5000) })
+  // nome mudou ou entrou num grupo novo: atualiza só esse (sem pedir a lista toda de novo)
+  sock.ev.on('groups.update', (l) => {
+    let mudou = false
+    for (const g of l || []) if (g.id && g.subject) { nomes.set(g.id, g.subject); mudou = true }
+    if (mudou) enviarNomes()
+  })
+  sock.ev.on('groups.upsert', (l) => {
+    for (const g of l || []) if (g.id) { nomes.set(g.id, g.subject || g.id); metaCache.set(g.id, { meta: g, em: Date.now() }) }
+    enviarNomes()
+  })
 }
 
 // ---------- começo ----------
@@ -181,6 +229,9 @@ await lerConfig()
 if (config.ligado === false) process.exit(0)
 estado('ligando')
 await conectar()
+
+// a lista de grupos falhou (WhatsApp bloqueou por um tempo): tenta de novo de 5 em 5 min
+setInterval(() => { if (aberto && !temLista) mandarGrupos() }, 5 * 60_000)
 
 // a cada 10 s: o NOCRY ainda quer o bot? trocou o número? pediu pra desconectar?
 setInterval(async () => {

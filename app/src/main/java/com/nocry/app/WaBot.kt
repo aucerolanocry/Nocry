@@ -48,6 +48,8 @@ object WaBot {
     @Volatile var ultimoContato = 0L
     @Volatile var ultimaSala = ""
     @Volatile private var ultimaPartida = 0L
+    @Volatile private var ultimaBlindagem = 0L
+    @Volatile private var blindouUmaVez = false
     @Volatile private var app: Context? = null
     @Volatile private var avisouPorta = false
     private var servidor: ServerSocket? = null
@@ -146,11 +148,39 @@ object WaBot {
         }
     }
 
+    /**
+     * deixa o Termux livre no fundo: o Android 12+ tem uma trava ("phantom process killer") que fecha os
+     * programas que rodam dentro do Termux (o bot é um deles), e a economia de bateria/dados segura a internet
+     * dele com o FF aberto. Tudo pelo ADB; repete de 10 em 10 min porque desativar o FULL devolve a trava
+     */
+    fun blindar(c: Context, forcar: Boolean = false) {
+        val agora = System.currentTimeMillis()
+        if (!forcar && agora - ultimaBlindagem < 10 * 60_000) return
+        ultimaBlindagem = agora
+        try {
+            if (!Adb.ensure(c)) { ultimaBlindagem = agora - 9 * 60_000; return }   // sem ADB: tenta de novo em 1 min
+            val r = Adb.exec(
+                "cmd device_config put activity_manager max_phantom_processes 2147483647 </dev/null >/dev/null 2>&1; " +
+                "settings put global settings_enable_monitor_phantom_procs false </dev/null >/dev/null 2>&1; " +
+                "cmd deviceidle whitelist +$TERMUX </dev/null >/dev/null 2>&1; " +
+                "cmd appops set $TERMUX RUN_IN_BACKGROUND allow </dev/null >/dev/null 2>&1; " +
+                "cmd appops set $TERMUX RUN_ANY_IN_BACKGROUND allow </dev/null >/dev/null 2>&1; " +
+                "am set-standby-bucket $TERMUX active </dev/null >/dev/null 2>&1; " +
+                "u=\$(cmd package list packages -U </dev/null 2>/dev/null | grep -m1 '^package:$TERMUX uid:' | sed 's/.*uid://'); " +
+                "[ -n \"\$u\" ] && cmd netpolicy add restrict-background-whitelist \$u </dev/null >/dev/null 2>&1; " +
+                "echo \"TRAVA=\$(settings get global settings_enable_monitor_phantom_procs)\"", 20000)
+            val ok = r.out.contains("TRAVA=false")
+            if (!blindouUmaVez || !ok) log(if (ok) "deixei o Termux livre no fundo (o Android não fecha mais o bot)" else "não consegui soltar o Termux no fundo: ${r.out.take(120)}")
+            blindouUmaVez = true
+        } catch (_: Throwable) {}
+    }
+
     /** chamado pelo serviço do NOCRY a cada 5 s: deixa a porta aberta e religa o bot se ele sumiu */
     fun tick(c: Context) {
         if (!ligado) return
         garantir(c)
         val agora = System.currentTimeMillis()
+        if (agora - ultimaBlindagem > 10 * 60_000) { ultimaBlindagem = agora; Bg.io { blindar(c, true) } }
         if (instalado && agora - ultimoContato > 90_000 && agora - ultimaPartida > 120_000) {
             ultimaPartida = agora
             val motivo = if (ultimoContato == 0L) "o NOCRY abriu" else "parou de responder"
@@ -163,7 +193,7 @@ object WaBot {
         if (on) sair = false
         NocryService.sync(c)
         log(if (on) "bot ligado" else "bot desligado")
-        if (on) Bg.io { garantir(c); iniciar(c, "você ligou") }
+        if (on) Bg.io { garantir(c); blindar(c, true); iniciar(c, "você ligou") }
     }
 
     /** guarda o número e pede um código novo de 8 letras. Devolve o erro, ou null se deu certo */

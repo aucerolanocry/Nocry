@@ -798,6 +798,8 @@ object Otm {
             log("• Apps liberados para rodar em segundo plano de novo")
             log("• Animacoes, tela, wi-fi e standby voltaram ao que eram")
             NLog.add("otimizacao", "desativada")
+            // desativar devolve a trava do Android que fecha programas do Termux: o bot do WhatsApp precisa dela desligada
+            if (WaBot.ligado) Bg.io { WaBot.blindar(Sys.app, true) }
             NLog.add("otimizacao", "tempo: envio ${seg(Adb.ultimoEnvioMs)} · script ${seg(msScript - Adb.ultimoEnvioMs)} (${tempos(r.out).ifEmpty { "-" }}) · total ${seg(android.os.SystemClock.elapsedRealtime() - t0)}")
             return true
         }
