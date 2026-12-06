@@ -37,11 +37,14 @@ object Otm {
     private const val MIUI = "com.miui.analytics com.miui.msa.global com.miui.systemAdSolution com.miui.hybrid com.miui.videoplayer com.miui.player com.xiaomi.mipicks com.mi.globalbrowser com.miui.weather2 com.miui.notes com.miui.contentextension com.miui.vipaccount com.xiaomi.glgm com.miui.thirdappassistant"
 
     /** FULL: ficam DESLIGADOS até desativar (voltam sozinhos e não fazem falta no jogo). Só os que a lista do
-     *  Universal Android Debloater marca como seguros, mais o app do Google (o dono escolheu). Câmera, Play Store, serviços do
+     *  Universal Android Debloater marca como seguros, mais o app do Google e (no Xiaomi) câmera, galeria e calculadora (o dono escolheu). Play Store, serviços do
      *  Google, WebView, Segurança e Bateria NUNCA entram. Desativar (ou reiniciar o celular) liga tudo de volta. */
     private const val DESL_XIAOMI = "com.mi.globalminusscreen com.miui.personalassistant com.xiaomi.mi_connect_service com.miui.daemon " +
         "com.miui.analytics com.miui.msa.global com.miui.systemAdSolution com.miui.voiceassist com.miui.voicetrigger com.xiaomi.aiasst.service " +
         "com.xiaomi.aiasst.vision com.miui.hybrid com.miui.hybrid.accessory com.miui.translation.kingsoft com.xiaomi.mipicks"
+    /** o dono escolheu (dez/2026): no Xiaomi esses reabriam sozinhos depois do FULL fechar (a câmera fica pré-carregada).
+     *  Tirados do usuário até desativar, não reabrem; voltam com fotos e tudo ao desativar */
+    private const val DESL_DONO_XIAOMI = "com.android.camera com.miui.gallery com.miui.calculator com.milink.service"
     /** desses só tenta desligar, nunca tira do usuário: o app do Google cuida do assistente e da pesquisa (voltar reinstalado bagunça isso) */
     private const val SO_DESLIGAR = "com.google.android.googlequicksearchbox"
     private const val DESL_TODOS = "com.facebook.services com.facebook.appmanager com.facebook.system com.microsoft.appmanager " +
@@ -340,7 +343,7 @@ object Otm {
         }
         val xiaomi = props["ro.miui.ui.version.name"].orEmpty().isNotEmpty() || props["ro.mi.os.version.name"].orEmpty().isNotEmpty()
         val desl = if (!full) emptyList() else
-            ((if (xiaomi) DESL_XIAOMI.split(' ') else emptyList()) + DESL_TODOS.split(' '))
+            ((if (xiaomi) DESL_XIAOMI.split(' ') + DESL_DONO_XIAOMI.split(' ') else emptyList()) + DESL_TODOS.split(' '))
                 .filter { pk -> pk in pkgall && razao(pk).isEmpty() && pk !in deslRecusados() }.distinct()
         return Plano(props, mt, ma, mf, hz, setfail, svc, libs, c, x, s, n, frio, desl)
     }
@@ -362,6 +365,10 @@ object Otm {
         "com.discord" -> "Discord"
         "com.google.android.apps.tachyon" -> "Google Meet"
         "com.google.android.apps.meetings" -> "Google Meet (antigo)"
+        "com.android.camera" -> "Câmera"
+        "com.miui.gallery" -> "Galeria"
+        "com.miui.calculator" -> "Calculadora"
+        "com.milink.service" -> "Interconectividade"
         else -> pk.removePrefix("com.")
     }
 
