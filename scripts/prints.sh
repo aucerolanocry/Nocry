@@ -113,7 +113,8 @@ shot 21_bot_conta bot 2 true
 shot 22_bot_vazio bot 0 false
 shot 23_ajuda ajuda
 shot 42_wabot wabot
-shot 43_sala sala
+shot 43_sala wabot 1
+shot 44_wamsg wabot 2
 shot 24_caderno caderno
 shot 25_partidas partidas
 shot 27_eventos eventos

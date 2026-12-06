@@ -10,6 +10,9 @@ import android.os.PowerManager
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.View
+import android.widget.ImageView
+import android.graphics.BitmapFactory
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -479,41 +482,69 @@ object WaBot {
     }
 }
 
-/** tela do bot do WhatsApp (só dono) */
-class WaBotScreen(a: MainActivity) : Screen(a) {
+/**
+ * tela do bot do WhatsApp (só dono): tudo num lugar só, em 3 abas.
+ * Bot = ligar, conexão e grupos · Salas = os modelos (ensinar/testar) · Mensagens = como sai no grupo.
+ * O que é raro (instalar de novo, desconectar, registro, toques gravados) fica no "mais" de cada aba.
+ */
+class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
     override val titulo = "Bot do WhatsApp"
+    private var aba = abaInicial.coerceIn(0, 2)
     private var digitado: String? = null
+    /** o modelo de sala aberto na aba Salas ("" = normal) */
+    private var modelo = ""
+    private var mais = false
 
     override fun key(): String =
-        "${WaBot.versao}|${WaBot.estado}|${WaBot.codigo}|${WaBot.vivo()}|${WaBot.temPermissao(act)}|${SalaBot.rodando}|${SalaBot.versao}"
+        "$aba|${WaBot.versao}|${WaBot.estado}|${WaBot.codigo}|${WaBot.vivo()}|${WaBot.temPermissao(act)}|" +
+            "${SalaBot.versao}|${SalaBot.rodando}|${SalaBot.gravando}|${SalaBot.estado}"
 
     override fun aoMostrar() {
         super.aoMostrar()
+        // voltou pro NOCRY no meio da gravação de uma sala: termina de gravar
+        if (SalaBot.gravando) SalaBot.pararGravacao()
         if (License.isOwner()) WaBot.garantir(act)
     }
+
+    private fun irPra(n: Int) { aba = n; mais = false; redesenha() }
 
     override fun render() {
         limpa()
         val c = act
-        cabecalho(titulo, "Quando um ADM manda .c num grupo que você liberou, o NOCRY cria a sala no FF e responde no grupo com o ID e a senha.")
+        cabecalho(titulo, "Um ADM manda .cs no grupo e o NOCRY cria a sala no FF e responde com o ID e a senha.")
         if (!License.isOwner() && !BuildConfig.PREVIEW) { add(Ui.dica(c, "Só o dono usa essa função.", Ui.Dica.AVISO), 14); return }
-        val demo = BuildConfig.PREVIEW && !WaBot.termuxInstalado(c)
-        add(Ui.dica(c, "Isso vai contra as regras do WhatsApp e pode banir o número. Use só pra testar, num grupo de teste.", Ui.Dica.AVISO), 12)
+        val nomes = listOf("Bot", "Salas", "Mensagens")
+        add(Ui.chips(c, *nomes.mapIndexed { i, n -> Ui.button(c, n, if (i == aba) Ui.Kind.PRIMARY else Ui.Kind.GHOST) { irPra(i) } }.toTypedArray()), 12)
+        when (aba) {
+            0 -> abaBot()
+            1 -> abaSalas()
+            else -> abaMensagens()
+        }
+    }
 
-        // 1. Termux
+    /** linha "mais opções" que abre/fecha o que é raro */
+    private fun botaoMais() {
+        add(Ui.item(act, if (mais) "Menos opções" else "Mais opções", if (mais) "esconder" else "o que quase não se usa", R.drawable.ic_sliders) { mais = !mais; redesenha() }, 22)
+    }
+
+    // ================================================================ aba Bot
+    private fun abaBot() {
+        val c = act
+        val demo = BuildConfig.PREVIEW && !WaBot.termuxInstalado(c)
+        add(Ui.dica(c, "Vai contra as regras do WhatsApp e pode banir o número. Use num grupo de teste.", Ui.Dica.AVISO), 12)
+
+        // 1ª vez: Termux e instalar o bot
         if (!WaBot.termuxInstalado(c) && !demo) {
             add(Ui.secao(c, "1. instalar o termux"), 20)
-            add(Ui.text(c, "O bot roda dentro do app Termux. Baixe pelo F-Droid: a versão da Play Store é velha e não funciona.", 12f, Ui.MUTED), 6)
+            add(Ui.text(c, "O bot roda dentro do app Termux. Baixe pelo F-Droid (a da Play Store é velha e não funciona).", 12f, Ui.MUTED), 6)
             add(Ui.button(c, "baixar o Termux", Ui.Kind.PRIMARY, R.drawable.ic_download) {
                 try { act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/com.termux/"))) } catch (_: Throwable) {}
             }, 10)
             return
         }
-
-        // 2. instalar o bot no Termux
         if (!WaBot.instalado && !demo) {
             add(Ui.secao(c, "1. instalar o bot (uma vez só)"), 20)
-            add(Ui.text(c, "Toque no botão: o comando é copiado e o Termux abre. Lá, segure na tela, toque em Colar e depois em Enter (↵). Leva de 2 a 5 minutos. Quando aparecer PRONTO, volte pro NOCRY.", 12f, Ui.MUTED), 6)
+            add(Ui.text(c, "Toque no botão: o comando é copiado e o Termux abre. Lá, segure na tela › Colar › Enter. Leva de 2 a 5 minutos. Quando aparecer PRONTO, volte pro NOCRY.", 12f, Ui.MUTED), 6)
             add(Ui.button(c, "copiar o comando e abrir o Termux", Ui.Kind.PRIMARY, R.drawable.ic_copy) { copiarEAbrir() }, 10)
             if (WaBot.estado == "instalando" || WaBot.estado == "erro") add(Ui.dica(c, WaBot.textoEstado(), if (WaBot.estado == "erro") Ui.Dica.AVISO else Ui.Dica.INFO), 12)
             return
@@ -521,20 +552,18 @@ class WaBotScreen(a: MainActivity) : Screen(a) {
 
         val pareado = WaBot.pareado || demo
         val st = when {
-            demo -> "Conectado no WhatsApp."
+            demo -> "Ligado e conectado no WhatsApp."
             pareado && WaBot.ligado && WaBot.vivo() -> "Ligado e conectado no WhatsApp" + (if (WaBot.eu.isNotEmpty()) " (${WaBot.eu})" else "") + "."
             pareado && WaBot.ligado -> "Ligando o bot no Termux..."
             pareado -> "Bot desligado."
             else -> WaBot.textoEstado().ifEmpty { "Falta conectar no seu WhatsApp." }
         }
         add(Ui.dica(c, st, if (pareado && (WaBot.vivo() || demo)) Ui.Dica.OK else if (WaBot.estado == "erro") Ui.Dica.AVISO else Ui.Dica.INFO), 14)
-
-        if (!WaBot.temPermissao(c) && !demo) {
-            add(Ui.row(c, "Deixar o NOCRY ligar o bot", "assim ele liga e religa o bot sozinho, sem você abrir o Termux", R.drawable.ic_key) { pedirPermissao() }, 10)
-        }
+        if (!WaBot.temPermissao(c) && !demo)
+            add(Ui.row(c, "Deixar o NOCRY ligar o bot", "ele liga e religa o bot sozinho, sem abrir o Termux", R.drawable.ic_key) { pedirPermissao() }, 10)
 
         if (!pareado) {
-            add(Ui.secao(c, "2. conectar no seu WhatsApp"), 20)
+            add(Ui.secao(c, "conectar no seu whatsapp"), 20)
             if (WaBot.codigo.isNotEmpty()) {
                 val k = Ui.card(c, forte = true)
                 val t = Ui.text(c, WaBot.codigoBonito(), 32f, Ui.TEXT, bold = true, mono = true)
@@ -542,16 +571,15 @@ class WaBotScreen(a: MainActivity) : Screen(a) {
                 t.letterSpacing = 0.12f
                 k.addView(t)
                 add(k, 10)
-                add(Ui.text(c, "No WhatsApp: toque nos 3 pontinhos › Aparelhos conectados › Conectar um aparelho › Conectar com número de telefone. Digite esse código. Se ele vencer, toque em gerar código de novo.", 11.5f, Ui.MUTED), 8)
+                add(Ui.text(c, "No WhatsApp: ⋮ › Aparelhos conectados › Conectar um aparelho › Conectar com número de telefone. Digite esse código.", 11.5f, Ui.MUTED), 8)
                 add(Ui.chips(c,
                     Ui.button(c, "copiar código", Ui.Kind.GHOST, R.drawable.ic_copy) { Loja.copiar(c, "Código do WhatsApp", WaBot.codigo) },
                     Ui.button(c, "abrir o WhatsApp", Ui.Kind.GHOST, R.drawable.ic_play) { abrirWhatsApp() }
                 ), 8)
             }
-            add(Ui.text(c, "Seu número do WhatsApp (o mesmo deste celular), com DDD:", 12f, Ui.MUTED), 14)
+            add(Ui.text(c, "Seu número do WhatsApp (o deste celular), com DDD:", 12f, Ui.MUTED), 14)
             val campo = Ui.field(c, "ex.: 11 91234-5678", true)
-            val atual = digitado ?: WaBot.numero.removePrefix("55")
-            campo.setText(atual)
+            campo.setText(digitado ?: WaBot.numero.removePrefix("55"))
             campo.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
@@ -563,53 +591,160 @@ class WaBotScreen(a: MainActivity) : Screen(a) {
                 if (erro != null) Ui.toast(act, erro) else { digitado = null; Ui.toast(act, "Pedindo o código...") }
             }, 10)
         } else {
-            add(Ui.toggle(c, "Bot ligado", "responde o .c dos ADMs nos grupos liberados", WaBot.ligado || demo) { v -> WaBot.ligar(c, v) }, 14)
-            if (SalaBot.passos().isEmpty()) add(Ui.dica(c, "Antes, ensine o NOCRY a criar a sala em \"Criar sala no FF\" (tela anterior).", Ui.Dica.AVISO), 10)
+            add(Ui.toggle(c, "Bot ligado", "responde o .cs dos ADMs nos grupos liberados", WaBot.ligado || demo) { v -> WaBot.ligar(c, v) }, 14)
+            if (SalaBot.passos().isEmpty())
+                add(Ui.row(c, "Falta ensinar a sala", "toque aqui pra ir na aba Salas", R.drawable.ic_warn) { irPra(1) }, 10)
 
             add(Ui.secao(c, "grupos"), 22)
             val gs = if (demo) listOf("g1" to "Grupo de teste", "g2" to "Salas 4x4") else WaBot.grupos()
             if (gs.isEmpty()) add(Ui.text(c, "Os grupos aparecem aqui uns segundos depois do bot conectar.", 12f, Ui.MUTED), 6)
             else {
-                add(Ui.text(c, "Ligue só os grupos onde o bot pode responder. Nos outros ele fica quieto.", 11.5f, Ui.MUTED), 4)
                 val on = if (demo) setOf("g1") else WaBot.gruposLigados()
                 for ((id, nome) in gs) add(Ui.toggle(c, nome, if (id in on) "o bot responde aqui" else "desligado", id in on) { v -> WaBot.ligaGrupo(id, v) }, 8)
             }
-
-            add(Ui.secao(c, "mensagens no grupo"), 22)
-            add(Ui.grupo(c, null, listOf(
-                // o texto vai embaixo do título (como valor à direita ele espremia o título numa coluna fininha)
-                Ui.item(c, "Linha das regras", WaBot.regras.ifEmpty { "nenhuma (toque pra escrever)" }, R.drawable.ic_brush) {
-                    Ui.dialogTexto(act, "LINHA DAS REGRAS", "ex.: ${WaBot.REGRAS_PADRAO} (vazio = sem a linha)") { t -> WaBot.regras = t.trim() }
-                }
-            )), 8)
-            add(Ui.toggle(c, "Marcar todos quando a sala ficar pronta", "todo mundo do grupo recebe o aviso (sem encher a mensagem de @)", WaBot.marcarTodos) { v -> WaBot.marcarTodos = v }, 8)
-            add(Ui.toggle(c, "ID e senha separados pra copiar", "além da mensagem da sala, manda o ID e a senha sozinhos (mais mensagens no grupo)", WaBot.copiarSeparado) { v -> WaBot.copiarSeparado = v }, 8)
-
-            add(Ui.secao(c, "como funciona"), 22)
-            val mods = SalaBot.modelos().filter { it.isNotEmpty() }
-            add(Ui.text(c, "• Mande .cs (ou .c) no grupo pra sala normal. Com vantagens, junte o código: .cscp3cl4 (a ordem não importa). Só ADM consegue; dos outros o bot ignora calado.\n" +
-                "• Modelos ensinados: Normal" + (if (mods.isEmpty()) " (ensine outros em Criar sala no FF)" else mods.joinToString("") { " · .cs$it" }) + "\n" +
-                "• É uma mensagem só: \"criando sua sala\" vira a sala pronta com ID e senha quando termina.\n" +
-                "• Deixe o FF no lobby antes do .c. Uma conta do FF fica numa sala por vez: com uma sala aberta, outro .c não dá certo.\n" +
-                "• Se pedirem outra sala enquanto uma está sendo criada, entra na fila (até 3).\n" +
-                "• Enquanto o bot cria a sala, o FF abre na sua tela: não mexa no celular nessa hora.\n" +
-                "• Com o celular bloqueado por senha, ele responde pedindo pra desbloquear.", 12f, Ui.MUTED), 6)
-            if (WaBot.ultimaSala.isNotEmpty()) add(Ui.text(c, "Última sala pelo WhatsApp: ${WaBot.ultimaSala}", 12f, Ui.OK), 8)
         }
 
-        add(Ui.secao(c, "mais"), 22)
-        val itens = ArrayList<android.view.View>()
-        itens.add(Ui.item(c, "Instalar o bot de novo", "copia o comando e abre o Termux", R.drawable.ic_download) { copiarEAbrir() })
-        if (pareado) itens.add(Ui.item(c, "Desconectar do WhatsApp", "o bot sai do seu WhatsApp e desliga", R.drawable.ic_logout) {
-            Ui.dialogConfirma(act, "DESCONECTAR?", "O bot sai dos Aparelhos conectados do seu WhatsApp e desliga. Pra usar de novo, gera outro código.", "DESCONECTAR") {
-                WaBot.desconectar(c)
-            }
-        })
-        add(Ui.grupo(c, null, itens), 8)
+        botaoMais()
+        if (mais) {
+            val itens = ArrayList<View>()
+            itens.add(Ui.item(c, "Instalar o bot de novo", "copia o comando e abre o Termux", R.drawable.ic_download) { copiarEAbrir() })
+            if (pareado) itens.add(Ui.item(c, "Desconectar do WhatsApp", "o bot sai do seu WhatsApp e desliga", R.drawable.ic_logout) {
+                Ui.dialogConfirma(act, "DESCONECTAR?", "O bot sai dos Aparelhos conectados do seu WhatsApp e desliga. Pra usar de novo, gera outro código.", "DESCONECTAR") { WaBot.desconectar(c) }
+            })
+            add(Ui.grupo(c, null, itens), 8)
+            add(Ui.secao(c, "registro"), 18)
+            add(Ui.text(c, NLog.text("whatsapp").lines().takeLast(8).joinToString("\n"), 10.5f, Ui.MUTED, mono = true), 6)
+        }
+    }
 
-        val linhas = NLog.text("whatsapp").lines().takeLast(8).joinToString("\n")
-        add(Ui.secao(c, "registro"), 22)
-        add(Ui.text(c, linhas, 10.5f, Ui.MUTED, mono = true), 6)
+    // ================================================================ aba Salas
+    private fun abaSalas() {
+        val c = act
+        if (SalaBot.estado.isNotEmpty()) add(Ui.dica(c, SalaBot.estado, if (SalaBot.gravando || SalaBot.rodando) Ui.Dica.INFO else Ui.Dica.OK), 4)
+
+        // os modelos: cada tipo de vantagem é uma gravação (no grupo: .cs = Normal, .cscp3cl4 = com vantagens)
+        val modelos = SalaBot.modelos()
+        if (modelo !in modelos) modelo = ""
+        add(Ui.secao(c, "modelos de sala"), 16)
+        val botoes = modelos.map { m ->
+            Ui.button(c, SalaBot.nomeModelo(m), if (m == modelo) Ui.Kind.PRIMARY else Ui.Kind.GHOST) { modelo = m; mais = false; redesenha() }
+        } + Ui.button(c, "+ modelo novo", Ui.Kind.GHOST) { modeloNovo() }
+        botoes.chunked(2).forEachIndexed { i, par -> add(Ui.chips(c, *par.toTypedArray()), if (i == 0) 8 else 6) }
+        add(Ui.text(c, if (modelo.isEmpty()) "No grupo: .cs (sala normal)" else "No grupo: .cs$modelo (a ordem das vantagens não importa)", 11f, Ui.MUTED), 8)
+
+        val ps = SalaBot.passos(modelo)
+        add(when {
+            SalaBot.rodando -> Ui.button(c, "parar", Ui.Kind.GHOST, R.drawable.ic_stop) { SalaBot.parar() }
+            ps.isEmpty() -> Ui.button(c, "ensinar ${SalaBot.nomeModelo(modelo)} (gravar os toques)", Ui.Kind.PRIMARY, R.drawable.ic_play) { ensinar() }
+            else -> Ui.button(c, "testar: criar sala ${SalaBot.nomeModelo(modelo)}", Ui.Kind.PRIMARY, R.drawable.ic_play) {
+                SalaBot.criar(act, modelo = modelo) { r -> if (r != null) Ui.toast(act, "Sala criada! ID copiado") }
+            }
+        }, 12)
+
+        Prefs.extraTxt("sala_ultima")?.let { u ->
+            try {
+                val j = JSONObject(u)
+                add(Ui.chips(c,
+                    Ui.button(c, "copiar ID ${j.optString("id")}", Ui.Kind.GHOST, R.drawable.ic_copy) { Loja.copiar(c, "ID da sala", j.optString("id")) },
+                    *(if (j.optString("senha").isNotEmpty()) arrayOf<View>(Ui.button(c, "copiar senha", Ui.Kind.GHOST, R.drawable.ic_copy) { Loja.copiar(c, "Senha", j.optString("senha")) }) else emptyArray<View>())
+                ), 8)
+            } catch (_: Throwable) {}
+        }
+        if (!SalaBot.rodando && !SalaBot.gravando) printFim()
+
+        add(Ui.secao(c, "ajustes"), 22)
+        add(Ui.grupo(c, null, listOf(
+            Ui.item(c, "Senha da sala", "a que o app digita nos passos marcados", R.drawable.ic_key, SalaBot.senha.ifEmpty { "nenhuma" }) {
+                Ui.dialogTexto(act, "SENHA DA SALA", "ex.: 55") { s -> SalaBot.senha = s.trim() }
+            },
+            Ui.item(c, "Espera pro FF abrir", "antes do 1º toque", R.drawable.ic_sliders, "${SalaBot.esperaAbrir} s") {
+                Ui.dialogEscolha(act, "ESPERA PRO FF ABRIR", listOf("8 s", "12 s", "20 s", "30 s")) { i -> SalaBot.esperaAbrir = listOf(8, 12, 20, 30)[i] }
+            }
+        )), 8)
+
+        botaoMais()
+        if (mais) {
+            val itens = ArrayList<View>()
+            if (ps.isNotEmpty()) itens.add(Ui.item(c, "Ensinar de novo (${SalaBot.nomeModelo(modelo)})", "apaga os toques deste modelo e grava outra vez", R.drawable.ic_brush) { ensinar() })
+            if (modelo.isNotEmpty()) itens.add(Ui.item(c, "Apagar o modelo ${SalaBot.nomeModelo(modelo)}", "o bot para de aceitar .cs$modelo", R.drawable.ic_trash) {
+                Ui.dialogConfirma(act, "APAGAR O MODELO?", "Apaga a gravação do modelo ${SalaBot.nomeModelo(modelo)}.", "APAGAR") { SalaBot.apagarModelo(modelo); modelo = ""; redesenha() }
+            })
+            if (itens.isNotEmpty()) add(Ui.grupo(c, null, itens), 8)
+            if (ps.isNotEmpty()) {
+                add(Ui.secao(c, "toques gravados · ${SalaBot.nomeModelo(modelo)} (${ps.size})"), 18)
+                add(Ui.text(c, "Toque num passo pra marcar \"digitar a senha\" depois dele, ou pra apagar um passo que sobrou.", 10.5f, Ui.MUTED), 4)
+                add(Ui.grupo(c, null, ps.mapIndexed { i, p ->
+                    val onde = "${(p.x1 * 100).toInt()}%, ${(p.y1 * 100).toInt()}%"
+                    Ui.item(c, "${i + 1}. " + (if (p.arrasta) "arrasta de $onde" else "toque em $onde"),
+                        "espera ${"%.1f".format(p.espera / 1000.0)} s" + if (p.texto.isNotEmpty()) " · depois digita a senha" else "", R.drawable.ic_check) { editar(i) }
+                }), 8)
+            }
+        }
+    }
+
+    /** como a tela ficou no fim da última tentativa (pra ver onde os toques pararam) */
+    private fun printFim() {
+        val f = SalaBot.printFim(act)
+        if (!f.exists() || f.length() < 1000) return
+        val b = try { BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 2 }) } catch (_: Throwable) { null } ?: return
+        val quando = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.US).format(java.util.Date(Prefs.lerNum("sala_fim_t", f.lastModified())))
+        add(Ui.text(act, "Como a tela ficou no fim da última tentativa ($quando):", 11f, Ui.MUTED), 12)
+        val iv = ImageView(act)
+        iv.setImageBitmap(b)
+        iv.adjustViewBounds = true
+        iv.scaleType = ImageView.ScaleType.FIT_CENTER
+        add(iv, 6)
+    }
+
+    private fun ensinar(m: String = modelo) {
+        val oque = if (m.isEmpty()) "uma sala normal" else "a sala já com ${SalaBot.nomeModelo(m)}"
+        Ui.dialogConfirma(act, "ENSINAR · ${SalaBot.nomeModelo(m).uppercase()}", "Deixe o Free Fire no lobby (a tela com o botão de jogar). Ele vai abrir: crie $oque com o dedo, devagar. Quando aparecer o ID da sala, volte pro NOCRY: a gravação para sozinha.", "COMEÇAR") {
+            modelo = m
+            SalaBot.ensinar(act, m)
+        }
+    }
+
+    /** modelo novo: o dono digita as vantagens (cp3cl4) e grava a criação da sala com elas */
+    private fun modeloNovo() {
+        Ui.dialogTexto(act, "VANTAGENS DO MODELO", "ex.: cp3cl4 (letras e número)") { t ->
+            val m = SalaBot.codigo(t)
+            when {
+                m == null -> Ui.toast(act, "Use letras e número, ex.: cp3cl4")
+                m.isEmpty() -> Ui.toast(act, "Digite as vantagens, ex.: cp3cl4")
+                else -> ensinar(m)
+            }
+        }
+    }
+
+    private fun editar(i: Int) {
+        val l = SalaBot.passos(modelo).toMutableList()
+        val p = l.getOrNull(i) ?: return
+        Ui.dialogEscolha(act, "PASSO ${i + 1}", listOf(if (p.texto.isEmpty()) "Depois dele, digitar a senha" else "Não digitar nada", "Apagar esse passo")) { o ->
+            if (o == 0) l[i] = p.comTexto(if (p.texto.isEmpty()) "{senha}" else "")
+            else l.removeAt(i)
+            SalaBot.salvar(l, modelo)
+        }
+    }
+
+    // ================================================================ aba Mensagens
+    private fun abaMensagens() {
+        val c = act
+        add(Ui.secao(c, "como sai no grupo"), 16)
+        add(Ui.grupo(c, null, listOf(
+            // o texto vai embaixo do título (como valor à direita ele espremia o título numa coluna fininha)
+            Ui.item(c, "Linha das regras", WaBot.regras.ifEmpty { "nenhuma (toque pra escrever)" }, R.drawable.ic_brush) {
+                Ui.dialogTexto(act, "LINHA DAS REGRAS", "ex.: ${WaBot.REGRAS_PADRAO} (vazio = sem a linha)") { t -> WaBot.regras = t.trim() }
+            }
+        )), 8)
+        add(Ui.toggle(c, "Marcar todos", "todo mundo do grupo recebe o aviso quando alguém pede sala", WaBot.marcarTodos) { v -> WaBot.marcarTodos = v }, 8)
+        add(Ui.toggle(c, "ID e senha separados", "além da mensagem, manda o ID e a senha sozinhos (mais mensagens)", WaBot.copiarSeparado) { v -> WaBot.copiarSeparado = v }, 8)
+
+        add(Ui.secao(c, "como usar"), 22)
+        val mods = SalaBot.modelos().filter { it.isNotEmpty() }
+        add(Ui.text(c, "• .cs = sala normal · .cs + vantagens = .cscp3cl4\n" +
+            "• Só ADM consegue. Deixe o FF no lobby antes.\n" +
+            "• Uma sala por vez: quem pedir junto entra na fila (até 3).", 12f, Ui.MUTED), 6)
+        add(Ui.text(c, "Modelos ensinados: Normal" + mods.joinToString("") { " · .cs$it" }, 11f, Ui.MUTED), 8)
     }
 
     private fun copiarEAbrir() {

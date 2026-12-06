@@ -1637,8 +1637,6 @@ class SniperScreen(a: MainActivity) : Screen(a) {
         add(pedaco({ listOf(Sniper.estado, Sniper.nomeConta, Sniper.ligado(), Cofre.tem(act)).joinToString("|") }) { conta(it) }, 12)
         add(pedaco({ assinaturaAjustes() }) { ajustes(it) }, 12)
         add(pedaco({ assinaturaFerramentas() }) { ferramentas(it) }, 12)
-        // só o dono: bot que cria a sala no FF sozinho (numa conta separada)
-        if (License.isOwner() || BuildConfig.PREVIEW) add(Ui.row(act, "Criar sala no FF sozinho", "ensine uma vez; o app cria, lê o ID e a senha e te avisa", R.drawable.ic_gamepad) { act.abre(SalaScreen(act)) }, 12)
         add(pedaco({ "${Sniper.temBackup()}|${Sniper.podeArquivos()}|${Sniper.qtdRespostasSalvas()}|${Sniper.orgs.size}" }) { backup(it) }, 12)
         add(pedaco({ val l = Sniper.logs(1).lastOrNull(); "${l?.hora}${l?.texto}|${Sniper.logs(200).size}" }) { registro(it) }, 12)
     }
