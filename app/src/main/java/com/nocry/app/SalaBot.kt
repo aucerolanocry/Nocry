@@ -44,6 +44,8 @@ object SalaBot {
 
     @Volatile var gravando = false
         private set
+    /** hora (relógio do getevent = uptimeMillis) do 1º toque da gravação */
+    @Volatile private var primeiroToque = -1L
     @Volatile var rodando = false
         private set
     @Volatile var estado = ""
@@ -83,6 +85,7 @@ object SalaBot {
     fun apagarModelo(modelo: String) {
         if (modelo.isEmpty()) return
         Prefs.extraTxt(chave(modelo), null)
+        Prefs.extraTxt(chaveLobby(modelo), null)
         val resto = modelos().filter { it.isNotEmpty() && it != modelo }
         Prefs.extraTxt("sala_modelos", JSONArray(resto).toString())
         versao++
@@ -116,8 +119,54 @@ object SalaBot {
 
     /** quanto espera o FF abrir antes do 1º toque (s) */
     var esperaAbrir: Int
-        get() = Prefs.lerNum("sala_espera", 12L).toInt()
-        set(v) { Prefs.gravaNum("sala_espera", v.toLong().coerceIn(4, 60)); versao++ }
+        get() = Prefs.lerNum("sala_espera", 25L).toInt()
+        set(v) { Prefs.gravaNum("sala_espera", v.toLong().coerceIn(4, 90)); versao++ }
+
+    // ---------------------------------------------------------------- foto do lobby
+    /**
+     * as cores de 48 pontos da tela (8 colunas x 6 linhas), lidas no próprio celular pelo ADB: tira o print cru
+     * (sem PNG) num arquivo e lê só os 3 bytes de cada ponto. Rápido e sem mandar a tela inteira pro app
+     */
+    private val AMOSTRA_SH = ("f=/data/local/tmp/nocry_lobby.raw; screencap §f 2>/dev/null || { echo SEMPRINT; exit 0; }; " +
+        "set -- §(od -An -tu4 -N8 §f); w=§1; h=§2; sz=§(stat -c %s §f); hd=§((sz - w*h*4)); out=''; " +
+        "for j in 0 1 2 3 4 5; do for i in 0 1 2 3 4 5 6 7; do x=§(( (2*i+1)*w/16 )); y=§(( (2*j+1)*h/12 )); " +
+        "out=\"§out §(od -An -tu1 -j §(( hd + (y*w + x)*4 )) -N3 §f | tr -s ' ' ',')\"; done; done; rm -f §f; echo \"AMOSTRA §w §h§out\"")
+        .replace('§', '$')
+    private const val PONTOS = 48
+
+    private fun amostra(): IntArray? {
+        val linha = Adb.exec(AMOSTRA_SH, 15000).out.lines().firstOrNull { it.startsWith("AMOSTRA ") } ?: return null
+        val n = linha.substringAfter("AMOSTRA ").split(Regex("[ ,]+")).filter { it.isNotEmpty() }.mapNotNull { it.toIntOrNull() }
+        if (n.size < 2 + PONTOS * 3) return null
+        return n.drop(2).take(PONTOS * 3).toIntArray()
+    }
+
+    /** quanto a tela parece com o lobby (0..1): fração dos pontos com a cor parecida. Testa também virada 180° */
+    private fun parecido(a: IntArray, ref: IntArray): Float {
+        fun frac(inv: Boolean): Float {
+            var ok = 0
+            for (k in 0 until PONTOS) {
+                val m = if (inv) PONTOS - 1 - k else k
+                val d = (Math.abs(a[k * 3] - ref[m * 3]) + Math.abs(a[k * 3 + 1] - ref[m * 3 + 1]) + Math.abs(a[k * 3 + 2] - ref[m * 3 + 2])) / 3
+                if (d < 40) ok++
+            }
+            return ok / PONTOS.toFloat()
+        }
+        return maxOf(frac(false), frac(true))
+    }
+    private const val LOBBY_OK = 0.6f
+
+    private fun chaveLobby(m: String) = "sala_lobby_$m"
+    private fun lobby(m: String): IntArray? = Prefs.extraTxt(chaveLobby(m))?.split(',')?.mapNotNull { it.toIntOrNull() }
+        ?.takeIf { it.size == PONTOS * 3 }?.toIntArray()
+    fun temLobby(m: String): Boolean = lobby(m) != null
+    private fun guardarLobby(m: String, a: IntArray) { Prefs.extraTxt(chaveLobby(m), a.joinToString(",")); versao++ }
+
+    /** o FF estava rodando (mesmo no fundo)? Se não, ele vai carregar do zero */
+    private fun ffRodando(pkg: String): Boolean = Adb.exec("pidof $pkg", 5000).out.trim().isNotEmpty()
+
+    /** o que está na frente agora (pro log, quando não dá pra começar) */
+    private fun foco(): String = Adb.exec("dumpsys window | grep -m1 'mCurrentFocus'", 8000).out.trim().take(140)
 
     /** velocidade dos toques: 0 = igual à gravação, 1 = rápida (padrão), 2 = turbo */
     var velocidade: Int
@@ -259,6 +308,11 @@ object SalaBot {
     /** print de como a tela ficou no fim da última tentativa (o dono vê onde parou) */
     fun printFim(c: Context): File = File(c.filesDir, "sala_fim.jpg")
 
+    private fun guardaPrintFim(c: Context) {
+        val img = print() ?: return
+        try { printFim(c).writeBytes(Base64.decode(img, Base64.DEFAULT)); Prefs.gravaNum("sala_fim_t", System.currentTimeMillis()) } catch (_: Throwable) {}
+    }
+
     /** fração da tela de toque (em pé) → ponto que o "input" entende com a tela girada */
     private fun ponto(fx: Float, fy: Float, w: Int, h: Int, rot: Int): Pair<Int, Int> {
         val px = (fx * w).toInt().coerceIn(1, w - 1)
@@ -289,6 +343,15 @@ object SalaBot {
                 stream = s
                 if (!abrirFF(app)) { estado = "Free Fire não instalado."; try { s.close() } catch (_: Throwable) {}; return@Thread }
                 ouvindoDesde = android.os.SystemClock.uptimeMillis()
+                // foto do lobby: lê a tela de tempos em tempos até o 1º toque (a última de antes do toque = o lobby)
+                val fotos = java.util.Collections.synchronizedList(ArrayList<Pair<Long, IntArray>>())
+                Thread {
+                    while (gravando && primeiroToque < 0 && fotos.size < 60) {
+                        val ini = android.os.SystemClock.uptimeMillis()
+                        amostra()?.let { fotos.add(ini to it) }
+                        try { Thread.sleep(1200) } catch (_: Throwable) {}
+                    }
+                }.also { it.isDaemon = true }.start()
                 estado = "gravando: crie a sala no FF e volte pro NOCRY quando o ID aparecer"; versao++
                 Comunidade.notifica(app, ID_NOTIF, "Gravando os toques", "Crie a sala no Free Fire. Quando o ID aparecer, volte pro NOCRY.", "sala")
 
@@ -298,8 +361,9 @@ object SalaBot {
                 var slot = 0
                 var x = -1; var y = -1; var x0 = -1; var y0 = -1
                 var desceu = -1L; var fimAnterior = -1L
+                primeiroToque = -1L
                 var sistema = 0
-                fun desce(tm: Long) { if (desceu < 0) { desceu = tm; x0 = -1; y0 = -1 } }
+                fun desce(tm: Long) { if (desceu < 0) { desceu = tm; x0 = -1; y0 = -1; if (primeiroToque < 0) primeiroToque = tm } }
                 fun sobe(tm: Long) {
                     if (desceu < 0) return
                     if (x0 < 0) { x0 = x; y0 = y }
@@ -345,6 +409,10 @@ object SalaBot {
                 when {
                     novos.isNotEmpty() -> {
                         salvar(novos, modelo)
+                        // o horário do getevent é o mesmo relógio do uptimeMillis: pega a foto tirada antes do 1º toque
+                        val antes = synchronized(fotos) { fotos.lastOrNull { primeiroToque > 0 && it.first < primeiroToque - 300 } }
+                        if (antes != null) { guardarLobby(modelo, antes.second); log("guardei a foto do lobby (${fotos.size} fotos)") }
+                        else { Prefs.extraTxt(chaveLobby(modelo), null); log("sem foto do lobby nesta gravação (aprende na 1ª sala que der certo)") }
                         estado = "Gravei ${novos.size} passos do modelo ${nomeModelo(modelo)}. Confira a lista e marque onde digita a senha."
                     }
                     linhas == 0 -> estado = "O celular não mandou nenhum toque pro app. Tente de novo; se repetir, me mande a tela de Registros (aba sala)."
@@ -388,23 +456,60 @@ object SalaBot {
             var res: JSONObject? = null
             try {
                 if (!Adb.ensure(app)) { estado = "O ADB não está ligado. Ligue na Conexão primeiro."; return@Thread }
-                // FF já aberto (no lobby, na frente e deitado): começa na hora, sem esperar ele abrir
-                val jaAberto = ffNaFrente() && tela(app).deitada
+                // FF fechado = vai carregar do zero (o do dono leva ~20 s até o lobby); aberto no fundo = volta rápido
+                val pkg = ff(app) ?: run { estado = "Free Fire não instalado."; return@Thread }
+                val rodava = ffRodando(pkg)
+                val jaNaFrente = rodava && ffNaFrente() && tela(app).deitada
                 if (!abrirFF(app, porAdb)) { estado = "Free Fire não instalado."; return@Thread }
-                Thread.sleep(if (jaAberto) 800L else esperaAbrir * 1000L)
-                // só começa com o FF aberto de verdade: na frente e deitado (até 25 s a mais)
-                estado = "esperando o FF abrir..."; versao++
+                val ref = lobby(modelo)
                 var t = tela(app)
-                var frente = ffNaFrente()
-                val limite = SystemClock.uptimeMillis() + 25_000
-                while ((!t.deitada || !frente) && rodando && SystemClock.uptimeMillis() < limite) {
-                    Thread.sleep(1000)
+                var frente = false
+                var antesDosToques: IntArray? = null
+                val t0 = SystemClock.uptimeMillis()
+                if (ref != null) {
+                    // tem a foto do lobby: começa assim que a tela bater com ela (2 vezes seguidas, pra não pegar transição)
+                    estado = "esperando o lobby do FF..."; versao++
+                    val limite = t0 + if (rodava) 30_000 else 90_000
+                    var seguidas = 0
+                    var melhor = 0f
+                    while (rodando && SystemClock.uptimeMillis() < limite) {
+                        t = tela(app)
+                        val a = if (t.deitada) amostra() else null
+                        val p = if (a != null) parecido(a, ref) else 0f
+                        if (p > melhor) melhor = p
+                        if (p >= LOBBY_OK) { seguidas++; antesDosToques = a } else seguidas = 0
+                        if (seguidas >= 2) break
+                        Thread.sleep(800)
+                    }
+                    frente = seguidas >= 2
+                    if (!rodando) { estado = "Parado."; return@Thread }
+                    if (!frente) {
+                        log("lobby não apareceu em ${(SystemClock.uptimeMillis() - t0) / 1000} s (parecido no máximo ${(melhor * 100).toInt()}%) · FF rodava: $rodava · ${foco()}")
+                        guardaPrintFim(app)
+                        estado = "O FF não chegou no lobby. Veja abaixo como a tela ficou. Se o lobby mudou (evento novo), ensine de novo."
+                        return@Thread
+                    }
+                } else {
+                    // sem a foto do lobby ainda: espera fixa (aprende a foto na 1ª sala que der certo)
+                    Thread.sleep(if (jaNaFrente) 800L else if (rodava) 3000L else esperaAbrir * 1000L)
+                    estado = "esperando o FF abrir..."; versao++
                     t = tela(app); frente = ffNaFrente()
+                    val limite = SystemClock.uptimeMillis() + 25_000
+                    while ((!t.deitada || !frente) && rodando && SystemClock.uptimeMillis() < limite) {
+                        Thread.sleep(1000)
+                        t = tela(app); frente = ffNaFrente()
+                    }
+                    if (!rodando) { estado = "Parado."; return@Thread }
+                    if (!t.deitada) {
+                        log("FF não ficou deitado · FF rodava: $rodava · ${foco()}")
+                        guardaPrintFim(app)
+                        estado = "O FF não ficou deitado na tela. Deixe o FF aberto no lobby e tente de novo."
+                        return@Thread
+                    }
+                    antesDosToques = amostra()
                 }
                 val fisica = Adb.exec("wm size", 5000).out.lines().filter { it.contains("size") }.joinToString(" · ") { it.trim() }
-                log("criar sala (${nomeModelo(modelo)}): tela ${t.w}x${t.h}, giro ${t.rot}, FF na frente: ${if (frente) "sim" else "não"}, ${l.size} passos ($fisica)")
-                if (!rodando) { estado = "Parado."; return@Thread }
-                if (!t.deitada) { estado = "O FF não ficou deitado na tela. Deixe o FF aberto no lobby e tente de novo."; return@Thread }
+                log("criar sala (${nomeModelo(modelo)}): esperou ${(SystemClock.uptimeMillis() - t0) / 1000} s (${if (ref != null) "pela foto do lobby" else "tempo fixo"}, FF ${if (jaNaFrente) "na frente" else if (rodava) "no fundo" else "fechado"}), tela ${t.w}x${t.h}, giro ${t.rot}, ${l.size} passos ($fisica)")
                 for ((i, p) in l.withIndex()) {
                     if (!rodando) { estado = "Parado."; return@Thread }
                     if (i > 0) Thread.sleep(espera(p.espera))
@@ -447,6 +552,8 @@ object SalaBot {
                 Bg.ui { Loja.copiar(app, "ID da sala", idLido) }
                 Comunidade.notifica(app, ID_NOTIF, "Sala criada · ID ${j.optString("id")}", if (senhaLida.isNotEmpty()) "Senha: $senhaLida · o ID já foi copiado" else "O ID já foi copiado", "sala")
                 Prefs.extraTxt("sala_ultima", res.toString())
+                // deu certo: a tela de antes dos toques era o lobby. Guarda (ou atualiza, se o lobby mudou aos poucos)
+                antesDosToques?.let { a -> if (ref == null) log("aprendi a foto do lobby (${nomeModelo(modelo)})"); guardarLobby(modelo, a) }
                 estado = "Sala criada: ID ${j.optString("id")}" + if (senhaLida.isNotEmpty()) " · senha $senhaLida" else ""
             } catch (e: Throwable) {
                 estado = "Deu erro: ${e.message ?: "?"}"

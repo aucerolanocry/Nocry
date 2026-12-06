@@ -485,6 +485,7 @@ object WaBot {
         e.contains("não instalado") -> "o Free Fire não está instalado"
         e.contains("bloqueou os toques") -> "o celular bloqueou os toques"
         e.contains("não ficou deitado") -> "o FF não abriu direito"
+        e.contains("não chegou no lobby") -> "o FF não chegou no lobby"
         e.contains("Não achei o ID") -> "os toques não chegaram na sala (o dono precisa conferir)"
         e.contains("internet", true) -> "sem internet pra ler o ID"
         e.contains("print") -> "não consegui ver a tela"
@@ -660,6 +661,9 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
         } + Ui.button(c, "+ modelo novo", Ui.Kind.GHOST) { modeloNovo() }
         botoes.chunked(2).forEachIndexed { i, par -> add(Ui.chips(c, *par.toTypedArray()), if (i == 0) 8 else 6) }
         add(Ui.text(c, if (modelo.isEmpty()) "No grupo: .cs (sala normal)" else "No grupo: .cs$modelo (a ordem das vantagens não importa)", 11f, Ui.MUTED), 8)
+        if (SalaBot.passos(modelo).isNotEmpty()) add(Ui.text(c,
+            if (SalaBot.temLobby(modelo)) "✓ Foto do lobby guardada: começa assim que o FF chega no lobby."
+            else "Sem foto do lobby ainda: espera um tempo fixo e aprende na 1ª sala que der certo.", 11f, if (SalaBot.temLobby(modelo)) Ui.OK else Ui.MUTED), 4)
 
         val ps = SalaBot.passos(modelo)
         add(when {
@@ -692,8 +696,8 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
                     "Rápida · espera só o necessário entre os toques",
                     "Turbo · o mais rápido (pode errar se o FF demorar)")) { i -> SalaBot.velocidade = i }
             },
-            Ui.item(c, "Espera pro FF abrir", "só quando o FF estava fechado", R.drawable.ic_sliders, "${SalaBot.esperaAbrir} s") {
-                Ui.dialogEscolha(act, "ESPERA PRO FF ABRIR", listOf("8 s", "12 s", "20 s", "30 s")) { i -> SalaBot.esperaAbrir = listOf(8, 12, 20, 30)[i] }
+            Ui.item(c, "Espera pro FF abrir", "FF fechado e sem foto do lobby ainda", R.drawable.ic_sliders, "${SalaBot.esperaAbrir} s") {
+                Ui.dialogEscolha(act, "ESPERA PRO FF ABRIR", listOf("15 s", "20 s", "25 s", "35 s", "45 s")) { i -> SalaBot.esperaAbrir = listOf(15, 20, 25, 35, 45)[i] }
             }
         )), 8)
 
@@ -733,7 +737,7 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
 
     private fun ensinar(m: String = modelo) {
         val oque = if (m.isEmpty()) "uma sala normal" else "a sala já com ${SalaBot.nomeModelo(m)}"
-        Ui.dialogConfirma(act, "ENSINAR · ${SalaBot.nomeModelo(m).uppercase()}", "Deixe o Free Fire no lobby (a tela com o botão de jogar). Ele vai abrir: crie $oque com o dedo, devagar. Quando aparecer o ID da sala, volte pro NOCRY: a gravação para sozinha.", "COMEÇAR") {
+        Ui.dialogConfirma(act, "ENSINAR · ${SalaBot.nomeModelo(m).uppercase()}", "Deixe o Free Fire no lobby (a tela com o botão de jogar). Ele vai abrir: espere uns 3 segundos no lobby (o NOCRY tira a foto dele) e crie $oque com o dedo, sem pausas. Quando aparecer o ID da sala, volte pro NOCRY: a gravação para sozinha.", "COMEÇAR") {
             modelo = m
             SalaBot.ensinar(act, m)
         }
