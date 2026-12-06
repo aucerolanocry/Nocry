@@ -54,8 +54,42 @@ object SalaBot {
     @Volatile private var devToque = ""
     private const val ID_NOTIF = 7305
 
-    fun passos(): List<Passo> = try {
-        val a = JSONArray(Prefs.extraTxt("sala_passos2") ?: "[]")
+    // ---------------------------------------------------------------- modelos de sala
+    /**
+     * cada tipo de sala (as vantagens: cp3, cl4...) é uma gravação própria. "" = sala normal (a gravação
+     * antiga continua sendo ela). Código em ordem e sem espaço: "cp3 cl4", "cl4cp3" e "CP3CL4" viram "cl4cp3".
+     * Devolve null se não for letras+número (ex.: "go")
+     */
+    fun codigo(s: String): String? {
+        val t = s.lowercase().replace(Regex("[^a-z0-9]"), "")
+        if (t.isEmpty()) return ""
+        val partes = Regex("[a-z]+[0-9]+").findAll(t).map { it.value }.toList()
+        if (partes.joinToString("") != t) return null
+        return partes.distinct().sorted().joinToString("")
+    }
+
+    /** "cl4cp3" → "CL4 · CP3"; "" → "Normal" */
+    fun nomeModelo(cod: String): String =
+        if (cod.isEmpty()) "Normal" else Regex("[a-z]+[0-9]+").findAll(cod).joinToString(" · ") { it.value.uppercase() }
+
+    private fun chave(modelo: String) = if (modelo.isEmpty()) "sala_passos2" else "sala_m_$modelo"
+
+    /** os modelos que têm gravação (o normal sempre primeiro) */
+    fun modelos(): List<String> {
+        val l = try { val a = JSONArray(Prefs.extraTxt("sala_modelos") ?: "[]"); (0 until a.length()).map { a.optString(it) } } catch (_: Throwable) { emptyList() }
+        return listOf("") + l.filter { it.isNotEmpty() && passos(it).isNotEmpty() }.distinct().sorted()
+    }
+
+    fun apagarModelo(modelo: String) {
+        if (modelo.isEmpty()) return
+        Prefs.extraTxt(chave(modelo), null)
+        val resto = modelos().filter { it.isNotEmpty() && it != modelo }
+        Prefs.extraTxt("sala_modelos", JSONArray(resto).toString())
+        versao++
+    }
+
+    fun passos(modelo: String = ""): List<Passo> = try {
+        val a = JSONArray(Prefs.extraTxt(chave(modelo)) ?: "[]")
         (0 until a.length()).mapNotNull { i ->
             a.optJSONObject(i)?.let {
                 Passo(it.optDouble("x1").toFloat(), it.optDouble("y1").toFloat(), it.optDouble("x2", -1.0).toFloat(), it.optDouble("y2", -1.0).toFloat(),
@@ -64,11 +98,16 @@ object SalaBot {
         }
     } catch (_: Throwable) { emptyList() }
 
-    fun salvar(l: List<Passo>) {
+    fun salvar(l: List<Passo>, modelo: String = "") {
         val a = JSONArray()
         for (p in l) a.put(JSONObject().put("x1", p.x1.toDouble()).put("y1", p.y1.toDouble()).put("x2", p.x2.toDouble()).put("y2", p.y2.toDouble())
             .put("d", p.dur).put("e", p.espera).put("tx", p.texto))
-        Prefs.extraTxt("sala_passos2", a.toString()); versao++
+        Prefs.extraTxt(chave(modelo), a.toString())
+        if (modelo.isNotEmpty()) {
+            val lista = (modelos().filter { it.isNotEmpty() } + modelo).distinct()
+            Prefs.extraTxt("sala_modelos", JSONArray(lista).toString())
+        }
+        versao++
     }
 
     var senha: String
@@ -220,7 +259,7 @@ object SalaBot {
     }
 
     // ---------------------------------------------------------------- ensinar
-    fun ensinar(c: Context) {
+    fun ensinar(c: Context, modelo: String = "") {
         if (gravando || rodando) return
         val app = c.applicationContext
         gravando = true; ouvindoDesde = 0L; parandoEm = 0L; estado = "preparando..."; versao++
@@ -292,8 +331,8 @@ object SalaBot {
                 for (a in amostra) log("  $a")
                 when {
                     novos.isNotEmpty() -> {
-                        salvar(novos)
-                        estado = "Gravei ${novos.size} passos. Confira a lista e marque onde digita a senha."
+                        salvar(novos, modelo)
+                        estado = "Gravei ${novos.size} passos do modelo ${nomeModelo(modelo)}. Confira a lista e marque onde digita a senha."
                     }
                     linhas == 0 -> estado = "O celular não mandou nenhum toque pro app. Tente de novo; se repetir, me mande a tela de Registros (aba sala)."
                     else -> estado = "Chegaram $linhas sinais da tela, mas não achei nenhum toque. Me mande a tela de Registros (aba sala)."
@@ -326,10 +365,10 @@ object SalaBot {
     }
 
     // ---------------------------------------------------------------- criar
-    fun criar(c: Context, porAdb: Boolean = false, pronto: (JSONObject?) -> Unit) {
+    fun criar(c: Context, porAdb: Boolean = false, modelo: String = "", pronto: (JSONObject?) -> Unit) {
         if (gravando || rodando) return
-        val l = passos()
-        if (l.isEmpty()) { estado = "Ensine primeiro."; versao++; return }
+        val l = passos(modelo)
+        if (l.isEmpty()) { estado = "Ensine primeiro o modelo ${nomeModelo(modelo)}."; versao++; return }
         val app = c.applicationContext
         rodando = true; estado = "abrindo o Free Fire..."; versao++
         Thread {
@@ -348,7 +387,7 @@ object SalaBot {
                     t = tela(app); frente = ffNaFrente()
                 }
                 val fisica = Adb.exec("wm size", 5000).out.lines().filter { it.contains("size") }.joinToString(" · ") { it.trim() }
-                log("criar sala: tela ${t.w}x${t.h}, giro ${t.rot}, FF na frente: ${if (frente) "sim" else "não"}, ${l.size} passos ($fisica)")
+                log("criar sala (${nomeModelo(modelo)}): tela ${t.w}x${t.h}, giro ${t.rot}, FF na frente: ${if (frente) "sim" else "não"}, ${l.size} passos ($fisica)")
                 if (!rodando) { estado = "Parado."; return@Thread }
                 if (!t.deitada) { estado = "O FF não ficou deitado na tela. Deixe o FF aberto no lobby e tente de novo."; return@Thread }
                 for ((i, p) in l.withIndex()) {
@@ -429,6 +468,8 @@ object SalaBot {
 /** tela do bot de criar sala (só dono) */
 class SalaScreen(a: MainActivity) : Screen(a) {
     override val titulo = "Criar sala no FF"
+    /** o modelo de sala que está aberto na tela ("" = normal) */
+    private var modelo = ""
 
     override fun key(): String = "${SalaBot.versao}|${SalaBot.gravando}|${SalaBot.rodando}|${SalaBot.estado}"
 
@@ -456,14 +497,26 @@ class SalaScreen(a: MainActivity) : Screen(a) {
             } catch (_: Throwable) {}
         }
 
-        val ps = SalaBot.passos()
+        // modelos de sala: cada tipo de vantagem é uma gravação (o bot do WhatsApp usa pelo código: .cscp3cl4)
+        val modelos = SalaBot.modelos()
+        if (modelo !in modelos) modelo = ""
+        add(Ui.secao(c, "modelos de sala"), 18)
+        // de 2 em 2 por linha (numa linha só, com muitos modelos os botões ficavam espremidos)
+        val botoes = modelos.map { m ->
+            Ui.button(c, SalaBot.nomeModelo(m), if (m == modelo) Ui.Kind.PRIMARY else Ui.Kind.GHOST) { modelo = m; redesenha() }
+        } + Ui.button(c, "+ modelo novo", Ui.Kind.GHOST) { modeloNovo() }
+        botoes.chunked(2).forEachIndexed { i, par -> add(Ui.chips(c, *par.toTypedArray()), if (i == 0) 8 else 6) }
+        add(Ui.text(c, if (modelo.isEmpty()) "No WhatsApp: .c ou .cs cria este (sala normal)."
+            else "No WhatsApp: .cs$modelo cria este (a ordem das vantagens não importa).", 10.5f, Ui.MUTED), 6)
+
+        val ps = SalaBot.passos(modelo)
         add(when {
             SalaBot.rodando -> Ui.button(c, "parar", Ui.Kind.GHOST, R.drawable.ic_stop) { SalaBot.parar() }
             ps.isEmpty() -> Ui.button(c, "ensinar (gravar os toques)", Ui.Kind.PRIMARY, R.drawable.ic_play) { ensinar() }
-            else -> Ui.button(c, "criar sala agora", Ui.Kind.PRIMARY, R.drawable.ic_play) {
-                SalaBot.criar(act) { r -> if (r != null) Ui.toast(act, "Sala criada! ID copiado") }
+            else -> Ui.button(c, "criar sala agora (${SalaBot.nomeModelo(modelo)})", Ui.Kind.PRIMARY, R.drawable.ic_play) {
+                SalaBot.criar(act, modelo = modelo) { r -> if (r != null) Ui.toast(act, "Sala criada! ID copiado") }
             }
-        }, 14)
+        }, 12)
 
         add(Ui.row(c, "Bot do WhatsApp", if (WaBot.ligado) "ligado: ADM manda .c no grupo e o NOCRY cria a sala" else "ADM manda .c no grupo e o NOCRY cria a sala e responde", R.drawable.ic_bolt) { act.abre(WaBotScreen(act)) }, 16)
 
@@ -475,11 +528,14 @@ class SalaScreen(a: MainActivity) : Screen(a) {
             Ui.item(c, "Espera pro FF abrir", "antes do 1º toque", R.drawable.ic_sliders, "${SalaBot.esperaAbrir} s") {
                 Ui.dialogEscolha(act, "ESPERA PRO FF ABRIR", listOf("8 s", "12 s", "20 s", "30 s")) { i -> SalaBot.esperaAbrir = listOf(8, 12, 20, 30)[i] }
             },
-            Ui.item(c, "Ensinar de novo", "apaga os toques e grava outra vez", R.drawable.ic_brush) { ensinar() }
+            Ui.item(c, "Ensinar de novo (${SalaBot.nomeModelo(modelo)})", "apaga os toques deste modelo e grava outra vez", R.drawable.ic_brush) { ensinar() },
+            *(if (modelo.isNotEmpty()) arrayOf(Ui.item(c, "Apagar o modelo ${SalaBot.nomeModelo(modelo)}", "o bot para de aceitar .cs$modelo", R.drawable.ic_trash) {
+                Ui.dialogConfirma(act, "APAGAR O MODELO?", "Apaga a gravação do modelo ${SalaBot.nomeModelo(modelo)}.", "APAGAR") { SalaBot.apagarModelo(modelo); modelo = ""; redesenha() }
+            }) else emptyArray())
         )), 8)
 
         if (ps.isNotEmpty()) {
-            add(Ui.secao(c, "toques gravados (${ps.size})"), 22)
+            add(Ui.secao(c, "toques gravados · ${SalaBot.nomeModelo(modelo)} (${ps.size})"), 22)
             add(Ui.text(c, "Toque num passo pra marcar \"digitar a senha\" depois dele, ou pra apagar um passo que sobrou.", 10.5f, Ui.MUTED), 4)
             val itens = ps.mapIndexed { i, p ->
                 val onde = "${(p.x1 * 100).toInt()}%, ${(p.y1 * 100).toInt()}%"
@@ -504,19 +560,33 @@ class SalaScreen(a: MainActivity) : Screen(a) {
         add(iv, 6)
     }
 
-    private fun ensinar() {
-        Ui.dialogConfirma(act, "ENSINAR O BOT", "Deixe o Free Fire no lobby (a tela com o botão de jogar). Ele vai abrir: crie uma sala normal com o dedo, devagar. Quando aparecer o ID da sala, volte pro NOCRY: a gravação para sozinha.", "COMEÇAR") {
-            SalaBot.ensinar(act)
+    private fun ensinar(m: String = modelo) {
+        val oque = if (m.isEmpty()) "uma sala normal" else "a sala já com ${SalaBot.nomeModelo(m)}"
+        Ui.dialogConfirma(act, "ENSINAR · ${SalaBot.nomeModelo(m).uppercase()}", "Deixe o Free Fire no lobby (a tela com o botão de jogar). Ele vai abrir: crie $oque com o dedo, devagar. Quando aparecer o ID da sala, volte pro NOCRY: a gravação para sozinha.", "COMEÇAR") {
+            modelo = m
+            SalaBot.ensinar(act, m)
+        }
+    }
+
+    /** modelo novo: o dono digita as vantagens (cp3cl4) e grava a criação da sala com elas */
+    private fun modeloNovo() {
+        Ui.dialogTexto(act, "VANTAGENS DO MODELO", "ex.: cp3cl4 (letras e número)") { t ->
+            val m = SalaBot.codigo(t)
+            when {
+                m == null -> Ui.toast(act, "Use letras e número, ex.: cp3cl4")
+                m.isEmpty() -> Ui.toast(act, "Digite as vantagens, ex.: cp3cl4")
+                else -> ensinar(m)
+            }
         }
     }
 
     private fun editar(i: Int) {
-        val l = SalaBot.passos().toMutableList()
+        val l = SalaBot.passos(modelo).toMutableList()
         val p = l.getOrNull(i) ?: return
         Ui.dialogEscolha(act, "PASSO ${i + 1}", listOf(if (p.texto.isEmpty()) "Depois dele, digitar a senha" else "Não digitar nada", "Apagar esse passo")) { o ->
             if (o == 0) l[i] = p.comTexto(if (p.texto.isEmpty()) "{senha}" else "")
             else l.removeAt(i)
-            SalaBot.salvar(l)
+            SalaBot.salvar(l, modelo)
         }
     }
 }

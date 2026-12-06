@@ -82,8 +82,8 @@ object WaBot {
         set(v) { Prefs.gravaNum("wa_marcar_todos", if (v) 1L else 0L); versao++ }
     /** depois da mensagem da sala, manda o ID e a senha sozinhos (pra copiar) */
     var copiarSeparado: Boolean
-        get() = Prefs.lerNum("wa_copiar", 1L) == 1L
-        set(v) { Prefs.gravaNum("wa_copiar", if (v) 1L else 0L); versao++ }
+        get() = Prefs.lerNum("wa_copiar2", 0L) == 1L
+        set(v) { Prefs.gravaNum("wa_copiar2", if (v) 1L else 0L); versao++ }
     val eu: String get() = Prefs.extraTxt("wa_eu") ?: ""
     private val versaoNumero: Long get() = Prefs.lerNum("wa_num_v", 0L)
 
@@ -310,7 +310,7 @@ object WaBot {
                 "POST /estado" -> { recebeEstado(j); json(k, JSONObject().put("ok", true)) }
                 "POST /grupos" -> { recebeGrupos(j); json(k, JSONObject().put("ok", true)) }
                 "POST /log" -> { j.optString("msg").takeIf { it.isNotBlank() }?.let { log(it.take(300)) }; json(k, JSONObject().put("ok", true)) }
-                "POST /sala" -> json(k, sala(j.optString("grupo")))
+                "POST /sala" -> json(k, sala(j.optString("grupo"), j.optString("modelo")))
                 else -> responder(k, 404, "text/plain", "?".toByteArray())
             }
         } catch (_: Throwable) {
@@ -402,14 +402,17 @@ object WaBot {
 
     private fun erro(m: String) = JSONObject().put("ok", false).put("erro", m)
 
-    private fun sala(grupo: String): JSONObject {
+    private fun sala(grupo: String, pedido: String): JSONObject {
         val c = app ?: return erro("o NOCRY não está pronto")
         if (!ligado) return erro("o bot está desligado no NOCRY")
         if (grupo !in gruposLigados()) return erro("este grupo não está liberado no NOCRY")
-        if (SalaBot.passos().isEmpty()) return erro("o NOCRY ainda não aprendeu a criar a sala")
+        val modelo = SalaBot.codigo(pedido) ?: return erro("código de vantagens errado")
+        if (SalaBot.passos(modelo).isEmpty()) return erro(
+            if (modelo.isEmpty()) "o NOCRY ainda não aprendeu a criar a sala"
+            else "esse tipo de sala ainda não foi ensinado (${SalaBot.nomeModelo(modelo)})")
         synchronized(umaSala) {
             if (SalaBot.rodando || SalaBot.gravando) return erro("já tem uma sala sendo criada")
-            log("pedido de sala no grupo ${nomeGrupo(grupo)}")
+            log("pedido de sala (${SalaBot.nomeModelo(modelo)}) no grupo ${nomeGrupo(grupo)}")
             // tela apagada ou bloqueada: o bot não consegue tocar no FF
             try {
                 if (Adb.ensure(c)) {
@@ -425,7 +428,7 @@ object WaBot {
             } catch (_: Throwable) {}
             val fim = CountDownLatch(1)
             var res: JSONObject? = null
-            SalaBot.criar(c, porAdb = true) { r -> res = r; fim.countDown() }
+            SalaBot.criar(c, porAdb = true, modelo = modelo) { r -> res = r; fim.countDown() }
             if (!fim.await(230, TimeUnit.SECONDS)) {
                 SalaBot.parar()
                 log("não criei: demorou demais")
@@ -437,6 +440,7 @@ object WaBot {
                 log("sala criada pelo WhatsApp: $ultimaSala")
                 versao++
                 return JSONObject().put("ok", true).put("id", r.optString("id")).put("senha", r.optString("senha"))
+                    .put("vantagens", if (modelo.isEmpty()) "" else SalaBot.nomeModelo(modelo))
             }
             val m = motivo(SalaBot.estado)
             log("não criei a sala: $m")
@@ -579,10 +583,13 @@ class WaBotScreen(a: MainActivity) : Screen(a) {
                 }
             )), 8)
             add(Ui.toggle(c, "Marcar todos quando a sala ficar pronta", "todo mundo do grupo recebe o aviso (sem encher a mensagem de @)", WaBot.marcarTodos) { v -> WaBot.marcarTodos = v }, 8)
-            add(Ui.toggle(c, "ID e senha separados pra copiar", "depois da mensagem, manda o ID e a senha sozinhos", WaBot.copiarSeparado) { v -> WaBot.copiarSeparado = v }, 8)
+            add(Ui.toggle(c, "ID e senha separados pra copiar", "além da mensagem da sala, manda o ID e a senha sozinhos (mais mensagens no grupo)", WaBot.copiarSeparado) { v -> WaBot.copiarSeparado = v }, 8)
 
             add(Ui.secao(c, "como funciona"), 22)
-            add(Ui.text(c, "• Mande .c no grupo. Só ADM consegue; dos outros o bot ignora calado.\n" +
+            val mods = SalaBot.modelos().filter { it.isNotEmpty() }
+            add(Ui.text(c, "• Mande .cs (ou .c) no grupo pra sala normal. Com vantagens, junte o código: .cscp3cl4 (a ordem não importa). Só ADM consegue; dos outros o bot ignora calado.\n" +
+                "• Modelos ensinados: Normal" + (if (mods.isEmpty()) " (ensine outros em Criar sala no FF)" else mods.joinToString("") { " · .cs$it" }) + "\n" +
+                "• É uma mensagem só: \"criando sua sala\" vira a sala pronta com ID e senha quando termina.\n" +
                 "• Deixe o FF no lobby antes do .c. Uma conta do FF fica numa sala por vez: com uma sala aberta, outro .c não dá certo.\n" +
                 "• Se pedirem outra sala enquanto uma está sendo criada, entra na fila (até 3).\n" +
                 "• Enquanto o bot cria a sala, o FF abre na sua tela: não mexa no celular nessa hora.\n" +

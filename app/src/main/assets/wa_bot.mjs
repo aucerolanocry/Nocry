@@ -95,91 +95,115 @@ function ehAdm(meta, quem, alt) {
 const fila = []
 let criando = false
 
-/** manda no grupo: se a conexão caiu, espera voltar (até 1 min) e tenta de novo, até 3 vezes */
+/** manda no grupo: se a conexão caiu, espera voltar (até 1 min) e tenta de novo, até 3 vezes. Devolve a mensagem mandada */
 async function enviar(jid, conteudo, m) {
   for (let i = 1; i <= 3; i++) {
     const fim = Date.now() + 60_000
     while (!aberto && Date.now() < fim) await dorme(1000)
     if (!aberto) continue
     try {
-      await sock.sendMessage(jid, conteudo, m ? { quoted: m } : {})
+      const r = await sock.sendMessage(jid, conteudo, m ? { quoted: m } : {})
       if (i > 1) log(`respondi no grupo na ${i}ª tentativa`)
-      return true
+      return r || null
     } catch (e) {
       log(`não consegui responder (${i}ª tentativa): ${e.message}`)
       await dorme(4000)
     }
   }
   log('desisti de responder no grupo depois de 3 tentativas')
-  return false
+  return null
+}
+
+/** troca o texto de uma mensagem que o bot já mandou (tudo numa mensagem só). Se não der, manda uma nova */
+async function mudar(p, conteudo) {
+  if (p.chave) {
+    for (let i = 1; i <= 3; i++) {
+      const fim = Date.now() + 60_000
+      while (!aberto && Date.now() < fim) await dorme(1000)
+      if (!aberto) continue
+      try { await sock.sendMessage(p.jid, { ...conteudo, edit: p.chave }); return }
+      catch (e) { log(`não consegui mudar a mensagem (${i}ª tentativa): ${e.message}`); await dorme(4000) }
+    }
+  }
+  const r = await enviar(p.jid, conteudo, p.m)
+  if (r?.key) p.chave = r.key
 }
 
 // ---------- as mensagens (o NOCRY manda a linha das regras e o que o dono ligou) ----------
 const arroba = (q) => '@' + String(q || '').split('@')[0].split(':')[0]
 const opcoes = () => config.msg || {}
+const quemPediu = (p) => p.quem ? [p.quem] : []
 
-const msgCriando = (q) => ({
-  text: `⏳ *CRIANDO SUA SALA NOCRY...*\nSegura aí ${arroba(q)}, já já sai 🎮`,
-  mentions: q ? [q] : []
-})
-
-const msgFila = (q) => ({
-  text: `⏳ *JÁ TEM UMA SALA SAINDO*\nA sua é a próxima, ${arroba(q)} 🎮`,
-  mentions: q ? [q] : []
-})
-
-const msgFilaCheia = (q) => ({
-  text: `⏳ *FILA CHEIA*\nJá tem 3 salas na fila. Manda .c de novo daqui a pouco 🙏`,
-  mentions: []
-})
-
-async function msgPronta(jid, q, id, senha) {
-  const o = opcoes()
-  const regras = String(o.regras ?? '').trim()
-  let marcar = q ? [q] : []
-  // marca todo mundo do grupo sem encher a mensagem de @ (quem estiver no grupo recebe o aviso)
-  if (o.marcarTodos !== false) {
+/** a 1ª mensagem de cada pedido avisa: quem pediu e (se ligado) todo mundo do grupo, sem encher de @ */
+async function marcados(p) {
+  let l = quemPediu(p)
+  if (opcoes().marcarTodos !== false) {
     try {
-      const meta = await grupoMeta(jid)
-      marcar = [...new Set([...marcar, ...meta.participants.map(p => p.id).filter(Boolean)])]
+      const meta = await grupoMeta(p.jid)
+      l = [...new Set([...l, ...meta.participants.map(x => x.id).filter(Boolean)])]
     } catch { /* sem a lista agora: marca só quem pediu */ }
   }
+  return l
+}
+
+const linhaVant = (p, negrito) => p.vant ? [negrito ? `🎁 *VANTAGENS:* ${p.vant}` : `🎁 Vantagens: ${p.vant}`] : []
+
+const msgCriando = (p, mencoes) => ({
+  text: ['⏳ *CRIANDO SUA SALA NOCRY...*', `👤 Pedido por ${arroba(p.quem)}`, ...linhaVant(p)].join('\n'),
+  mentions: mencoes || quemPediu(p)
+})
+
+const msgFila = (p, mencoes) => ({
+  text: ['⏳ *NA FILA*', `A sua é a próxima, ${arroba(p.quem)} 🎮`, ...linhaVant(p)].join('\n'),
+  mentions: mencoes || quemPediu(p)
+})
+
+const msgFilaCheia = () => ({ text: '⏳ *FILA CHEIA*\nJá tem 3 salas na fila. Manda de novo daqui a pouco 🙏', mentions: [] })
+
+function msgPronta(p, id, senha) {
+  const regras = String(opcoes().regras ?? '').trim()
   const linhas = [
     '🎮 *SALA NOCRY PRONTA* ✅',
     '',
     `🆔 *ID:* ${id}`,
     `🔑 *SENHA:* ${senha || 'sem senha'}`,
+    ...linhaVant(p, true),
     ''
   ]
   if (regras) linhas.push(regras)
-  if (q) linhas.push(`👤 Pedido por ${arroba(q)}`)
-  return { text: linhas.join('\n').trim(), mentions: marcar }
+  linhas.push(`👤 Pedido por ${arroba(p.quem)}`)
+  return { text: linhas.join('\n').trim(), mentions: quemPediu(p) }
 }
 
-const msgErro = (motivo) => ({
-  text: `❌ *NÃO DEU PRA CRIAR A SALA*\nMotivo: ${motivo}\nTenta de novo daqui a pouco 🙏`,
-  mentions: []
+const msgErro = (p, motivo) => ({
+  text: ['❌ *NÃO DEU PRA CRIAR A SALA*', `Motivo: ${motivo}`, ...linhaVant(p), 'Tenta de novo daqui a pouco 🙏'].join('\n'),
+  mentions: quemPediu(p)
 })
 
 // ---------- a sala da vez ----------
 async function proxima() {
   if (criando || fila.length === 0) return
   criando = true
-  const { jid, m, quem } = fila.shift()
+  const p = fila.shift()
   try {
-    await enviar(jid, msgCriando(quem), m)
-    log('criando sala pro grupo ' + jid)
-    const r = await nocry('/sala', { grupo: jid, quem }, 240_000)
+    // quem estava na fila já tem mensagem (e já avisou todo mundo): ela vira "criando"
+    if (p.chave) await mudar(p, msgCriando(p))
+    else {
+      const r = await enviar(p.jid, msgCriando(p, await marcados(p)), p.m)
+      if (r?.key) p.chave = r.key
+    }
+    log('criando sala pro grupo ' + p.jid + (p.vant ? ' com ' + p.vant : ''))
+    const r = await nocry('/sala', { grupo: p.jid, quem: p.quem, modelo: p.modelo }, 240_000)
     if (r.ok) {
-      const ok = await enviar(jid, await msgPronta(jid, quem, r.id, r.senha), m)
-      // ID e senha sozinhos, cada um numa mensagem: é só segurar e copiar
-      if (ok && opcoes().copiar !== false) {
-        await enviar(jid, { text: String(r.id) })
-        if (r.senha) await enviar(jid, { text: String(r.senha) })
+      await mudar(p, msgPronta(p, r.id, r.senha))
+      // o dono pode ligar: ID e senha sozinhos, cada um numa mensagem, pra copiar
+      if (opcoes().copiar === true) {
+        await enviar(p.jid, { text: String(r.id) })
+        if (r.senha) await enviar(p.jid, { text: String(r.senha) })
       }
-    } else await enviar(jid, msgErro(r.erro || 'erro desconhecido'), m)
+    } else await mudar(p, msgErro(p, r.erro || 'erro desconhecido'))
   } catch (e) {
-    await enviar(jid, msgErro('o NOCRY não respondeu'), m)
+    await mudar(p, msgErro(p, 'o NOCRY não respondeu'))
     log('erro na sala: ' + e.message)
   } finally {
     criando = false
@@ -187,13 +211,26 @@ async function proxima() {
   }
 }
 
+/**
+ * ".c" ou ".cs" = sala normal; com vantagens junta o código: ".cscp3cl4", ".cs cp3 cl4", ".ccl4".
+ * Devolve o código (letras+número, em ordem) ou null se não for um pedido de sala (".com", ".csgo"...)
+ */
+function pedidoDeSala(txt) {
+  const t = txt.trim().toLowerCase()
+  if (!t.startsWith('.c')) return null
+  const resto = (t.startsWith('.cs') ? t.slice(3) : t.slice(2)).replace(/[\s,+]/g, '')
+  if (resto === '') return ''
+  if (!/^([a-z]+[0-9]+)+$/.test(resto)) return null
+  return [...new Set(resto.match(/[a-z]+[0-9]+/g))].sort().join('')
+}
+
 async function tratar(m) {
   const jid = m.key?.remoteJid
   if (!jid || !isJidGroup(jid)) return
   if (!(config.grupos || []).includes(jid)) return
   const c = normalizeMessageContent(m.message)
-  const txt = (c?.conversation || c?.extendedTextMessage?.text || '').trim().toLowerCase()
-  if (txt !== '.c') return
+  const modelo = pedidoDeSala(c?.conversation || c?.extendedTextMessage?.text || '')
+  if (modelo === null) return
   const quando = Number(m.messageTimestamp || 0) * 1000
   if (quando && Date.now() - quando > 120_000) return      // mensagem velha (chegou depois de reconectar): ignora
   const quem = m.key.participant || (m.key.fromMe && sock.user?.id ? jidNormalizedUser(sock.user.id) : null)
@@ -203,9 +240,13 @@ async function tratar(m) {
     try { meta = await grupoMeta(jid) } catch (e) { log('não consegui ver os ADMs: ' + e.message); return }
     if (!ehAdm(meta, quem, alt)) return      // não é ADM: ignora calado
   }
-  if (fila.length >= 3) { await enviar(jid, msgFilaCheia(quem), m); return }
-  if (criando || fila.length > 0) await enviar(jid, msgFila(quem), m)
-  fila.push({ jid, m, quem })
+  const p = { jid, m, quem, modelo, vant: modelo ? modelo.match(/[a-z]+[0-9]+/g).map(x => x.toUpperCase()).join(' · ') : '', chave: null }
+  if (fila.length >= 3) { await enviar(jid, msgFilaCheia(), m); return }
+  if (criando || fila.length > 0) {
+    const r = await enviar(jid, msgFila(p, await marcados(p)), m)
+    if (r?.key) p.chave = r.key
+  }
+  fila.push(p)
   proxima()
 }
 
