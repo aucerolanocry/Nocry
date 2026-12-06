@@ -119,6 +119,19 @@ object SalaBot {
         get() = Prefs.lerNum("sala_espera", 12L).toInt()
         set(v) { Prefs.gravaNum("sala_espera", v.toLong().coerceIn(4, 60)); versao++ }
 
+    /** velocidade dos toques: 0 = igual à gravação, 1 = rápida (padrão), 2 = turbo */
+    var velocidade: Int
+        get() = Prefs.lerNum("sala_vel", 1L).toInt().coerceIn(0, 2)
+        set(v) { Prefs.gravaNum("sala_vel", v.toLong().coerceIn(0, 2)); versao++ }
+    val nomesVelocidade = listOf("Igual à gravação", "Rápida", "Turbo")
+
+    /** quanto espera antes de um toque: a gravação tem as pausas do dono (pensando, olhando); aqui só o necessário */
+    private fun espera(gravada: Long): Long = when (velocidade) {
+        0 -> gravada.coerceIn(700, 15_000)
+        2 -> (gravada * 35 / 100).coerceIn(300, 6_000)
+        else -> (gravada * 60 / 100).coerceIn(450, 9_000)
+    }
+
     fun ff(c: Context): String? = listOf(Const.FF_NORMAL, Const.FF_MAX).firstOrNull { c.packageManager.getLaunchIntentForPackage(it) != null }
 
     /**
@@ -375,8 +388,10 @@ object SalaBot {
             var res: JSONObject? = null
             try {
                 if (!Adb.ensure(app)) { estado = "O ADB não está ligado. Ligue na Conexão primeiro."; return@Thread }
+                // FF já aberto (no lobby, na frente e deitado): começa na hora, sem esperar ele abrir
+                val jaAberto = ffNaFrente() && tela(app).deitada
                 if (!abrirFF(app, porAdb)) { estado = "Free Fire não instalado."; return@Thread }
-                Thread.sleep(esperaAbrir * 1000L)
+                Thread.sleep(if (jaAberto) 800L else esperaAbrir * 1000L)
                 // só começa com o FF aberto de verdade: na frente e deitado (até 25 s a mais)
                 estado = "esperando o FF abrir..."; versao++
                 var t = tela(app)
@@ -392,7 +407,7 @@ object SalaBot {
                 if (!t.deitada) { estado = "O FF não ficou deitado na tela. Deixe o FF aberto no lobby e tente de novo."; return@Thread }
                 for ((i, p) in l.withIndex()) {
                     if (!rodando) { estado = "Parado."; return@Thread }
-                    if (i > 0) Thread.sleep((p.espera * 12 / 10).coerceIn(700, 15_000))
+                    if (i > 0) Thread.sleep(espera(p.espera))
                     estado = "passo ${i + 1} de ${l.size}"; versao++
                     // lê de novo a cada passo: se o celular virou pro outro lado, o toque acompanha
                     val agora = tela(app)
@@ -412,13 +427,13 @@ object SalaBot {
                     }
                     val tx = if (p.texto == "{senha}") senha else p.texto
                     if (tx.isNotEmpty()) {
-                        Thread.sleep(900)
+                        Thread.sleep(if (velocidade == 0) 900 else 600)
                         Adb.exec("input text '" + tx.replace("'", "").replace(" ", "%s") + "'", 5000)
-                        Thread.sleep(400)
+                        Thread.sleep(if (velocidade == 0) 400 else 250)
                         Adb.exec("input keyevent 66", 3000)   // enter: fecha o teclado
                     }
                 }
-                Thread.sleep(3000)
+                Thread.sleep(if (velocidade == 0) 3000 else 1500)
                 estado = "lendo o ID na tela..."; versao++
                 val img = print() ?: run { estado = "Não consegui tirar o print."; return@Thread }
                 try { printFim(app).writeBytes(Base64.decode(img, Base64.DEFAULT)); Prefs.gravaNum("sala_fim_t", System.currentTimeMillis()) } catch (_: Throwable) {}

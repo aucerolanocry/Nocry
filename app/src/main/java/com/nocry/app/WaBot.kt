@@ -52,6 +52,14 @@ object WaBot {
     @Volatile var ultimaSala = ""
     @Volatile private var ultimaPartida = 0L
     @Volatile private var ultimaBlindagem = 0L
+    @Volatile private var ultimaTroca = 0L
+    @Volatile private var versaoBot: String? = null
+
+    /** "versão" do bot que veio nesta versão do NOCRY (sha1 do arquivo): o bot manda a dele em /config?v= */
+    private fun versaoDoBot(): String = versaoBot ?: try {
+        val h = MessageDigest.getInstance("SHA-1").digest(asset("wa_bot.mjs")).joinToString("") { "%02x".format(it) }
+        h.also { versaoBot = it }
+    } catch (_: Throwable) { "" }
     @Volatile private var blindouUmaVez = false
     @Volatile private var app: Context? = null
     @Volatile private var avisouPorta = false
@@ -74,10 +82,12 @@ object WaBot {
     val numero: String get() = Prefs.extraTxt("wa_numero") ?: ""
 
     // ---------------------------------------------------------------- como as mensagens saem no grupo
-    const val REGRAS_PADRAO = "⏱️ 6 MIN · 🔁 ROUND 10 · ⚠️ W.O"
+    const val REGRAS_PADRAO = "⏱️ ROUND 6 MIN · ⚠️ W.O 10 MIN"
+    /** a 1ª versão entendeu errado ("6 min · round 10"): quem ficou com ela passa pra certa */
+    private const val REGRAS_ANTIGA = "⏱️ 6 MIN · 🔁 ROUND 10 · ⚠️ W.O"
     /** a linha das regras na mensagem da sala pronta (vazio = sem a linha) */
     var regras: String
-        get() = Prefs.extraTxt("wa_regras") ?: REGRAS_PADRAO
+        get() = Prefs.extraTxt("wa_regras")?.takeIf { it != REGRAS_ANTIGA } ?: REGRAS_PADRAO
         set(v) { Prefs.extraTxt("wa_regras", v.take(200)); versao++ }
     /** sala pronta marca todo mundo do grupo */
     var marcarTodos: Boolean
@@ -307,7 +317,7 @@ object WaBot {
             when (partes[0] + " " + caminho) {
                 "GET /instalar" -> responder(k, 200, "text/plain; charset=utf-8", scriptInstalar())
                 "GET /bot.mjs" -> responder(k, 200, "text/javascript; charset=utf-8", asset("wa_bot.mjs"))
-                "GET /config" -> json(k, JSONObject().put("ligado", ligado).put("numero", numero)
+                "GET /config" -> json(k, JSONObject().put("ligado", ligado && !trocarBot(alvo)).put("numero", numero)
                     .put("grupos", JSONArray(gruposLigados().toList())).put("versao", versaoNumero).put("sair", sair)
                     .put("msg", JSONObject().put("regras", regras).put("marcarTodos", marcarTodos).put("copiar", copiarSeparado)))
                 "POST /estado" -> { recebeEstado(j); json(k, JSONObject().put("ok", true)) }
@@ -320,6 +330,25 @@ object WaBot {
         } finally {
             try { k.close() } catch (_: Throwable) {}
         }
+    }
+
+    /**
+     * o bot que está rodando no Termux é de uma versão antiga do NOCRY (ou não manda versão): manda ele sair
+     * (ligado=false) e liga de novo uns segundos depois. O iniciar.sh pega o bot.mjs novo antes de ligar.
+     * No máximo uma troca a cada 3 min (se o arquivo novo não chegar, não fica reiniciando sem parar)
+     */
+    private fun trocarBot(alvo: String): Boolean {
+        if (!ligado) return false
+        val v = alvo.substringAfter('?', "").split('&').firstOrNull { it.startsWith("v=") }?.substring(2) ?: ""
+        val minha = versaoDoBot()
+        if (minha.isEmpty() || v == minha) return false
+        val agora = System.currentTimeMillis()
+        if (agora - ultimaTroca < 3 * 60_000) return false
+        ultimaTroca = agora
+        log("o bot estava numa versão antiga: reiniciando com a nova")
+        val c = app ?: return true
+        Bg.later(7000) { Bg.io { iniciar(c, "versão nova do bot") } }
+        return true
     }
 
     private fun responder(k: Socket, cod: Int, tipo: String, corpo: ByteArray) {
@@ -657,7 +686,13 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
             Ui.item(c, "Senha da sala", "a que o app digita nos passos marcados", R.drawable.ic_key, SalaBot.senha.ifEmpty { "nenhuma" }) {
                 Ui.dialogTexto(act, "SENHA DA SALA", "ex.: 55") { s -> SalaBot.senha = s.trim() }
             },
-            Ui.item(c, "Espera pro FF abrir", "antes do 1º toque", R.drawable.ic_sliders, "${SalaBot.esperaAbrir} s") {
+            Ui.item(c, "Velocidade dos toques", "se o FF não acompanhar, deixe mais devagar", R.drawable.ic_bolt, SalaBot.nomesVelocidade[SalaBot.velocidade]) {
+                Ui.dialogEscolha(act, "VELOCIDADE DOS TOQUES", listOf(
+                    "Igual à gravação · no seu ritmo, o mais seguro",
+                    "Rápida · espera só o necessário entre os toques",
+                    "Turbo · o mais rápido (pode errar se o FF demorar)")) { i -> SalaBot.velocidade = i }
+            },
+            Ui.item(c, "Espera pro FF abrir", "só quando o FF estava fechado", R.drawable.ic_sliders, "${SalaBot.esperaAbrir} s") {
                 Ui.dialogEscolha(act, "ESPERA PRO FF ABRIR", listOf("8 s", "12 s", "20 s", "30 s")) { i -> SalaBot.esperaAbrir = listOf(8, 12, 20, 30)[i] }
             }
         )), 8)

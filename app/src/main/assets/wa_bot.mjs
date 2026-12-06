@@ -6,10 +6,13 @@ import makeWASocket, { useMultiFileAuthState, DisconnectReason, Browsers, isJidG
 import pino from 'pino'
 import fs from 'node:fs'
 import net from 'node:net'
+import crypto from 'node:crypto'
 
 const CFG = JSON.parse(fs.readFileSync('config.json', 'utf8'))
 const BASE = `http://127.0.0.1:${CFG.porta}`
 const AUTH = 'auth'
+// a versão deste arquivo: o NOCRY compara com o bot que veio nele e, se for diferente, reinicia o bot com o novo
+const VERSAO = crypto.createHash('sha1').update(fs.readFileSync(new URL(import.meta.url))).digest('hex')
 
 // ---------- conversa com o NOCRY ----------
 async function nocry(caminho, corpo, ms = 10000) {
@@ -31,7 +34,7 @@ trava.listen(CFG.porta + 1, '127.0.0.1')
 
 let config = { ligado: true, numero: '', grupos: [], versao: 0, sair: false }
 async function lerConfig() {
-  try { config = await nocry('/config') } catch { /* NOCRY fechado: tenta de novo */ }
+  try { config = await nocry('/config?v=' + VERSAO) } catch { /* NOCRY fechado: tenta de novo */ }
   return config
 }
 
