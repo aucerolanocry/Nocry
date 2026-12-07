@@ -810,7 +810,7 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
                 Ui.dialogTexto(act, "LINHA DAS REGRAS", "ex.: ${WaBot.REGRAS_PADRAO} (vazio = sem a linha)") { t -> WaBot.regras = t.trim() }
             }
         )), 8)
-        add(Ui.toggle(c, "Marcar todos", "todo mundo do grupo recebe o aviso quando alguém pede sala", WaBot.marcarTodos) { v -> WaBot.marcarTodos = v }, 8)
+        add(Ui.toggle(c, "Marcar todos", "todo mundo do grupo recebe o aviso quando a sala fica pronta", WaBot.marcarTodos) { v -> WaBot.marcarTodos = v }, 8)
         add(Ui.toggle(c, "ID e senha separados", "além da mensagem, manda o ID e a senha sozinhos (mais mensagens)", WaBot.copiarSeparado) { v -> WaBot.copiarSeparado = v }, 8)
 
         add(Ui.secao(c, "como usar"), 22)
