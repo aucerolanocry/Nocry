@@ -85,14 +85,14 @@ object WaBot {
     const val REGRAS_PADRAO = "⏱️ ROUND 6 MIN · ⚠️ W.O 10 MIN"
     /** a 1ª versão entendeu errado ("6 min · round 10"): quem ficou com ela passa pra certa */
     private const val REGRAS_ANTIGA = "⏱️ 6 MIN · 🔁 ROUND 10 · ⚠️ W.O"
-    /** a linha das regras na mensagem da sala pronta (vazio = sem a linha) */
+    /** a linha das regras na mensagem da sala pronta (vazio = volta pro padrão; as partes separadas por "·" viram uma linha cada) */
     var regras: String
-        get() = Prefs.extraTxt("wa_regras")?.takeIf { it != REGRAS_ANTIGA } ?: REGRAS_PADRAO
+        get() = Prefs.extraTxt("wa_regras")?.takeIf { it != REGRAS_ANTIGA && it.isNotBlank() } ?: REGRAS_PADRAO
         set(v) { Prefs.extraTxt("wa_regras", v.take(200)); versao++ }
     /** sala pronta marca todo mundo do grupo */
     var marcarTodos: Boolean
-        get() = Prefs.lerNum("wa_marcar_todos", 1L) == 1L
-        set(v) { Prefs.gravaNum("wa_marcar_todos", if (v) 1L else 0L); versao++ }
+        get() = Prefs.lerNum("wa_marcar_todos2", 0L) == 1L
+        set(v) { Prefs.gravaNum("wa_marcar_todos2", if (v) 1L else 0L); versao++ }
     /** depois da mensagem da sala, manda o ID e a senha sozinhos (pra copiar) */
     var copiarSeparado: Boolean
         get() = Prefs.lerNum("wa_copiar2", 0L) == 1L
@@ -718,7 +718,7 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
         add(Ui.secao(c, "ajustes"), 22)
         add(Ui.grupo(c, null, listOf(
             Ui.item(c, "Senha da sala", "a que o app digita nos passos marcados", R.drawable.ic_key, SalaBot.senha.ifEmpty { "nenhuma" }) {
-                Ui.dialogTexto(act, "SENHA DA SALA", "ex.: 55") { s -> SalaBot.senha = s.trim() }
+                Ui.dialogTexto(act, "SENHA DA SALA", "ex.: 55", SalaBot.senha) { s -> SalaBot.senha = s.trim() }
             },
             Ui.item(c, "Toques rápidos", if (ToqueRapido.pronto()) "ligados: toca e tira print sem o ADB" else "ligam sozinhos com o bot do WhatsApp ligado",
                 R.drawable.ic_bolt, if (SalaBot.toqueRapido) "sim" else "não") {
@@ -807,10 +807,10 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
         add(Ui.grupo(c, null, listOf(
             // o texto vai embaixo do título (como valor à direita ele espremia o título numa coluna fininha)
             Ui.item(c, "Linha das regras", WaBot.regras.ifEmpty { "nenhuma (toque pra escrever)" }, R.drawable.ic_brush) {
-                Ui.dialogTexto(act, "LINHA DAS REGRAS", "ex.: ${WaBot.REGRAS_PADRAO} (vazio = sem a linha)") { t -> WaBot.regras = t.trim() }
+                Ui.dialogTexto(act, "LINHA DAS REGRAS", "separe as regras com · (vazio = volta pro padrão)", WaBot.regras) { t -> WaBot.regras = t.trim() }
             }
         )), 8)
-        add(Ui.toggle(c, "Marcar todos", "todo mundo do grupo recebe o aviso quando a sala fica pronta", WaBot.marcarTodos) { v -> WaBot.marcarTodos = v }, 8)
+        add(Ui.toggle(c, "Marcar todos", "todo mundo do grupo recebe o aviso quando alguém pede sala", WaBot.marcarTodos) { v -> WaBot.marcarTodos = v }, 8)
         add(Ui.toggle(c, "ID e senha separados", "além da mensagem, manda o ID e a senha sozinhos (mais mensagens)", WaBot.copiarSeparado) { v -> WaBot.copiarSeparado = v }, 8)
 
         add(Ui.secao(c, "como usar"), 22)

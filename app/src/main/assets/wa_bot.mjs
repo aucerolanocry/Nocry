@@ -133,7 +133,7 @@ async function enviar(jid, conteudo, m) {
       log(`não consegui responder (${i}ª tentativa): ${e.message}`)
       if (conteudo.mentionAll) {
         // tenta já sem o @todos (a marcação de cada um continua)
-        conteudo = { ...conteudo }; delete conteudo.mentionAll
+        conteudo = { ...conteudo, text: String(conteudo.text || '').replace('\n' + LINHA_TODOS, '') }; delete conteudo.mentionAll
         tireiTodos = true
         continue
       }
@@ -164,11 +164,12 @@ const arroba = (q) => '@' + String(q || '').split('@')[0].split(':')[0]
 const opcoes = () => config.msg || {}
 const quemPediu = (p) => p.quem ? [p.quem] : []
 
-/** a mensagem da sala pronta avisa: quem pediu e (se ligado) todo mundo do grupo, com o @todos do WhatsApp */
+/** a 1ª mensagem do pedido marca quem pediu; se o dono ligar "Marcar todos", avisa o grupo todo com o @todos do WhatsApp */
 let todosRecusado = false
+const LINHA_TODOS = '📢 @todos'
 async function marcacao(p) {
   const base = quemPediu(p)
-  if (opcoes().marcarTodos === false) return { mentions: base, todos: false }
+  if (opcoes().marcarTodos !== true) return { mentions: base, todos: false }
   let l = base
   try {
     const meta = await grupoMeta(p.jid)
@@ -179,51 +180,39 @@ async function marcacao(p) {
 
 const linhaVant = (p, negrito) => p.vant ? [negrito ? `🎁 *VANTAGENS:* ${p.vant}` : `🎁 Vantagens: ${p.vant}`] : []
 
-// "criando" e "na fila" marcam só quem pediu
-const msgCriando = (p) => ({
-  text: ['⏳ *CRIANDO SUA SALA NOCRY...*', `👤 Pedido por ${arroba(p.quem)}`, ...linhaVant(p)].join('\n'),
-  mentions: quemPediu(p)
+const LINHA = '━━━━━━━━━━━━'
+
+const msgCriando = (p, mk) => ({
+  text: ['⏳ *CRIANDO SUA SALA NOCRY...*', `👤 Pedido por ${arroba(p.quem)}`, ...linhaVant(p), ...(mk?.todos ? [LINHA_TODOS] : [])].join('\n'),
+  mentions: mk?.mentions || quemPediu(p),
+  ...(mk?.todos ? { mentionAll: true } : {})
 })
 
-const msgFila = (p) => ({
-  text: ['⏳ *NA FILA*', `A sua é a próxima, ${arroba(p.quem)} 🎮`, ...linhaVant(p)].join('\n'),
-  mentions: quemPediu(p)
+const msgFila = (p, mk) => ({
+  text: ['⏳ *NA FILA*', `A sua é a próxima, ${arroba(p.quem)} 🎮`, ...linhaVant(p), ...(mk?.todos ? [LINHA_TODOS] : [])].join('\n'),
+  mentions: mk?.mentions || quemPediu(p),
+  ...(mk?.todos ? { mentionAll: true } : {})
 })
 
 const msgFilaCheia = () => ({ text: '⏳ *FILA CHEIA*\nJá tem 3 salas na fila. Manda de novo daqui a pouco 🙏', mentions: [] })
 
-function msgPronta(p, id, senha, mk) {
-  const regras = String(opcoes().regras ?? '').trim()
+/** a sala pronta: ID e senha, as regras (cada uma numa linha) e quem pediu, separados por linhas */
+function msgPronta(p, id, senha) {
+  const regras = String(opcoes().regras ?? '').split(/\s*·\s*/).map(x => x.trim()).filter(Boolean)
   const linhas = [
-    '🎮 *SALA NOCRY PRONTA* ✅',
-    '',
+    '✅ *SALA NOCRY PRONTA*',
+    LINHA,
     `🆔 *ID:* ${id}`,
     `🔑 *SENHA:* ${senha || 'sem senha'}`,
-    ...linhaVant(p, true),
-    ''
+    ...linhaVant(p, true)
   ]
-  if (regras) linhas.push(regras)
-  linhas.push(`👤 Pedido por ${arroba(p.quem)}`)
-  if (mk?.todos) linhas.push('📢 @todos')
-  return { text: linhas.join('\n').trim(), mentions: mk?.mentions || quemPediu(p), ...(mk?.todos ? { mentionAll: true } : {}) }
-}
-
-/**
- * a sala pronta vai numa mensagem NOVA (editar não avisa ninguém no WhatsApp), com o @todos.
- * Depois apaga o "criando", pra ficar só a mensagem da sala. Se a nova não sair, a sala aparece no "criando" mesmo
- */
-async function mostrarSala(p, id, senha) {
-  const r = await enviar(p.jid, msgPronta(p, id, senha, await marcacao(p)), p.m)
-  if (!r?.key) { await mudar(p, msgPronta(p, id, senha)); return }
-  if (p.chave) {
-    try { await sock.sendMessage(p.jid, { delete: p.chave }) }
-    catch (e) { log('não consegui apagar o "criando": ' + e.message) }
-  }
-  p.chave = r.key
+  if (regras.length) linhas.push(LINHA, ...regras)
+  linhas.push(LINHA, `👤 Pedido por ${arroba(p.quem)}`)
+  return { text: linhas.join('\n'), mentions: quemPediu(p) }
 }
 
 const msgErro = (p, motivo) => ({
-  text: ['❌ *NÃO DEU PRA CRIAR A SALA*', `Motivo: ${motivo}`, ...linhaVant(p), 'Tenta de novo daqui a pouco 🙏'].join('\n'),
+  text: ['❌ *NÃO DEU PRA CRIAR A SALA*', LINHA, `📝 Motivo: ${motivo}`, ...linhaVant(p, true), LINHA, `👤 Pedido por ${arroba(p.quem)}`, 'Tenta de novo daqui a pouco 🙏'].join('\n'),
   mentions: quemPediu(p)
 })
 
@@ -238,8 +227,7 @@ async function entregarPendentes() {
     for (const x of lista || []) {
       if (emAndamento.has(x.rid)) continue      // essa ainda está com a gente (a resposta já vem)
       const p = { jid: x.jid, chave: x.chave || null, quem: x.quem || null, vant: x.vant || '', m: null }
-      if (x.ok) await mostrarSala(p, x.id, x.senha)
-      else await mudar(p, msgErro(p, x.erro || 'erro desconhecido'))
+      await mudar(p, x.ok ? msgPronta(p, x.id, x.senha) : msgErro(p, x.erro || 'erro desconhecido'))
       await nocry('/entregue', { rid: x.rid }).catch(() => {})
       log('mostrei no grupo uma sala que ficou pronta com o bot fechado')
     }
@@ -253,10 +241,10 @@ async function proxima() {
   criando = true
   const p = fila.shift()
   try {
-    // quem estava na fila já tem mensagem: ela vira "criando"
+    // quem estava na fila já tem mensagem: ela vira "criando" (e depois a sala, tudo na mesma mensagem)
     if (p.chave) await mudar(p, msgCriando(p))
     else {
-      const r = await enviar(p.jid, msgCriando(p), p.m)
+      const r = await enviar(p.jid, msgCriando(p, await marcacao(p)), p.m)
       if (r?.key) p.chave = r.key
     }
     log('criando sala pro grupo ' + p.jid + (p.vant ? ' com ' + p.vant : ''))
@@ -265,7 +253,7 @@ async function proxima() {
     emAndamento.add(p.rid)
     const r = await nocry('/sala', { grupo: p.jid, quem: p.quem, modelo: p.modelo, rid: p.rid, chave: p.chave, vant: p.vant }, 240_000)
     if (r.ok) {
-      await mostrarSala(p, r.id, r.senha)
+      await mudar(p, msgPronta(p, r.id, r.senha))
       // o dono pode ligar: ID e senha sozinhos, cada um numa mensagem, pra copiar
       if (opcoes().copiar === true) {
         await enviar(p.jid, { text: String(r.id) })
@@ -317,7 +305,7 @@ async function tratar(m) {
   const p = { jid, m, quem, modelo, vant: modelo ? modelo.match(/[a-z]+[0-9]+/g).map(x => x.toUpperCase()).join(' · ') : '', chave: null }
   if (fila.length >= 3) { await enviar(jid, msgFilaCheia(), m); return }
   if (criando || fila.length > 0) {
-    const r = await enviar(jid, msgFila(p), m)
+    const r = await enviar(jid, msgFila(p, await marcacao(p)), m)
     if (r?.key) p.chave = r.key
   }
   fila.push(p)

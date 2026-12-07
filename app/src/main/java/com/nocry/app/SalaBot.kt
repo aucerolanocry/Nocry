@@ -154,20 +154,27 @@ object SalaBot {
         return n.drop(2).take(PONTOS * 3).toIntArray()
     }
 
+    /** os pontos da borda da tela: os botões do lobby, que ficam parados (no meio o personagem e os banners se mexem) */
+    private val BORDA = (0 until PONTOS).filter { val i = it % 8; val j = it / 8; i == 0 || i == 7 || j == 0 || j == 5 }
+    private val TODOS = (0 until PONTOS).toList()
+
     /** quanto a tela parece com o lobby (0..1): fração dos pontos com a cor parecida. Testa também virada 180° */
-    private fun parecido(a: IntArray, ref: IntArray): Float {
+    private fun parecido(a: IntArray, ref: IntArray, pontos: List<Int> = TODOS): Float {
         fun frac(inv: Boolean): Float {
             var ok = 0
-            for (k in 0 until PONTOS) {
+            for (k in pontos) {
                 val m = if (inv) PONTOS - 1 - k else k
                 val d = (Math.abs(a[k * 3] - ref[m * 3]) + Math.abs(a[k * 3 + 1] - ref[m * 3 + 1]) + Math.abs(a[k * 3 + 2] - ref[m * 3 + 2])) / 3
                 if (d < 40) ok++
             }
-            return ok / PONTOS.toFloat()
+            return ok / pontos.size.toFloat()
         }
         return maxOf(frac(false), frac(true))
     }
+    /** é o lobby: a tela toda bate 60%, ou os botões da borda batem 60% e a tela toda pelo menos 40% (o meio animado) */
     private const val LOBBY_OK = 0.6f
+    private const val LOBBY_TUDO_MIN = 0.4f
+    private fun ehLobby(borda: Float, tudo: Float) = tudo >= LOBBY_OK || (borda >= LOBBY_OK && tudo >= LOBBY_TUDO_MIN)
 
     private fun chaveLobby(m: String) = "sala_lobby_$m"
     private fun lobby(m: String): IntArray? = Prefs.extraTxt(chaveLobby(m))?.split(',')?.mapNotNull { it.toIntOrNull() }
@@ -497,17 +504,22 @@ object SalaBot {
                     val limite = t0 + if (rodava) 30_000 else 90_000
                     var seguidas = 0
                     var melhor = 0f
+                    val linhaDoTempo = StringBuilder()   // borda/tudo em % a cada olhada: no registro dá pra ver por que demorou
                     while (rodando && SystemClock.uptimeMillis() < limite) {
                         t = tela(app)
                         val a = if (t.deitada) amostra() else null
-                        val p = if (a != null) parecido(a, ref) else 0f
-                        if (p > melhor) melhor = p
-                        if (p >= LOBBY_OK) { seguidas++; antesDosToques = a } else seguidas = 0
+                        val pb = if (a != null) parecido(a, ref, BORDA) else 0f
+                        val pt = if (a != null) parecido(a, ref) else 0f
+                        if (pt > melhor) melhor = pt
+                        if (linhaDoTempo.length < 400) linhaDoTempo.append(if (a == null) " -" else " ${(pb * 100).toInt()}/${(pt * 100).toInt()}")
+                        if (a != null && ehLobby(pb, pt)) { seguidas++; antesDosToques = a } else seguidas = 0
                         if (seguidas >= 2) break
-                        Thread.sleep(800)
+                        // com os toques rápidos o print sai na hora: olha a tela ~3x por segundo
+                        Thread.sleep(if (ToqueRapido.pronto()) 250 else 800)
                     }
                     frente = seguidas >= 2
                     if (!rodando) { estado = "Parado."; return@Thread }
+                    log("lobby (borda/tudo %):$linhaDoTempo")
                     if (!frente) {
                         log("lobby não apareceu em ${(SystemClock.uptimeMillis() - t0) / 1000} s (parecido no máximo ${(melhor * 100).toInt()}%) · FF rodava: $rodava · ${foco()}")
                         guardaPrintFim(app)
@@ -567,23 +579,57 @@ object SalaBot {
                     }
                 }
                 log("toques: ${(SystemClock.uptimeMillis() - tToques) / 100 / 10.0} s")
-                Thread.sleep(if (velocidade == 0) 3000 else 1500)
+                // começa a ler logo: olha a tela até o mesmo ID aparecer em 2 prints seguidos (a tela parou na sala)
+                // e o pedaço do ID, aumentado, confirmar o número. Só chama a IA do servidor se não der
+                Thread.sleep(if (velocidade == 0) 2500 else 900)
                 estado = "lendo o ID na tela..."; versao++
                 val tp = SystemClock.uptimeMillis()
-                val pr = printTela() ?: run { estado = "Não consegui tirar o print."; return@Thread }
-                val img = pr.b64
+                val limiteLer = tp + if (velocidade == 0) 8000 else 6000
+                var pr: Print? = null
+                var anterior: String? = null
+                var visto: String? = null      // o último número que o leitor achou (mesmo sem confirmar)
+                var confirmado: String? = null
+                var prints = 0
+                while (rodando) {
+                    val p = printTela() ?: break
+                    pr = p; prints++
+                    val l = lerIdNoCelular(p.cheio)
+                    if (l != null) {
+                        visto = l.id
+                        if (l.id == anterior && confereId(p.cheio, l)) { confirmado = l.id; break }
+                    }
+                    anterior = l?.id
+                    if (SystemClock.uptimeMillis() >= limiteLer) break
+                    Thread.sleep(250)
+                }
+                if (!rodando) { estado = "Parado."; return@Thread }
+                val prFim = pr ?: run { estado = "Não consegui tirar o print."; return@Thread }
+                val img = prFim.b64
                 try { printFim(app).writeBytes(Base64.decode(img, Base64.DEFAULT)); Prefs.gravaNum("sala_fim_t", System.currentTimeMillis()) } catch (_: Throwable) {}
-                // 1º o leitor do próprio celular (menos de 1 s, sem internet). Nas 3 primeiras vezes confere com a IA do servidor
-                val tl = SystemClock.uptimeMillis()
-                val local = lerIdNoCelular(pr.bmp)
-                val msLocal = SystemClock.uptimeMillis() - tl
+                val msLer = SystemClock.uptimeMillis() - tp
                 var idLido: String
                 var senhaLida = senha
-                if (local != null && acertosLeitor >= 3) {
-                    idLido = local
-                    log("li o ID no celular em $msLocal ms (print ${tl - tp} ms)")
+                if (confirmado != null) {
+                    idLido = confirmado
+                    log("li o ID no celular em $msLer ms ($prints prints, conferi com o pedaço aumentado)")
+                    // nas primeiras vezes ainda confere com a IA do servidor, por trás (não atrasa a sala)
+                    if (acertosLeitor < 3) {
+                        val lido = confirmado
+                        Thread {
+                            try {
+                                val j = Comunidade.x(app, "sala_ler", JSONObject().put("img", img))
+                                val srv = j?.takeIf { it.optBoolean("ok") }?.optString("id")
+                                when {
+                                    srv.isNullOrEmpty() -> {}
+                                    srv == lido -> { acertosLeitor = acertosLeitor + 1; log("o servidor leu o mesmo ID ($acertosLeitor de 3)") }
+                                    else -> { acertosLeitor = 0; log("ATENÇÃO: o celular leu $lido e o servidor $srv") }
+                                }
+                            } catch (_: Throwable) {}
+                        }.also { it.isDaemon = true }.start()
+                    }
                 } else {
                     val j = Comunidade.x(app, "sala_ler", JSONObject().put("img", img))
+                    val local = visto
                     if (j == null) {
                         if (local == null) { estado = "Sem internet pra ler o ID."; return@Thread }
                         idLido = local
@@ -594,9 +640,9 @@ object SalaBot {
                         idLido = j.optString("id")
                         j.optString("senha").takeIf { it.isNotEmpty() }?.let { senhaLida = it }
                         when {
-                            local == null -> log("o leitor do celular não achou o ID (${msLocal} ms): usei a IA do servidor")
-                            local == idLido -> { acertosLeitor = acertosLeitor + 1; log("leitor do celular acertou igual ao servidor ($acertosLeitor de 3) em $msLocal ms") }
-                            else -> { acertosLeitor = 0; log("leitor do celular leu $local e o servidor $idLido: fico com o servidor e confiro de novo") }
+                            local == null -> log("o leitor do celular não achou o ID em $msLer ms ($prints prints): usei a IA do servidor")
+                            local == idLido -> log("o leitor do celular achou $local mas não confirmou em $msLer ms: usei a IA do servidor")
+                            else -> { acertosLeitor = 0; log("leitor do celular leu $local e o servidor $idLido: fico com o servidor") }
                         }
                     }
                 }
@@ -622,7 +668,10 @@ object SalaBot {
     fun parar() { rodando = false }
 
     /** print da tela pelo ADB, pequeno (JPEG em base64) */
-    private class Print(val bmp: Bitmap, val b64: String)
+    private class Print(val bmp: Bitmap, val cheio: Bitmap, fazB64: () -> String) {
+        /** JPEG pequeno em base64 (pro servidor e pro print do fim): só é feito se alguém pedir */
+        val b64: String by lazy(fazB64)
+    }
     /** null = ainda não sabe; o screencap deste celular salva em JPEG? (o PNG da tela inteira é bem maior e demora pra chegar) */
     @Volatile private var jpegOk: Boolean? = null
 
@@ -633,9 +682,11 @@ object SalaBot {
                 val maior = maxOf(b.width, b.height)
                 val esc = if (maior > 1600) 1600f / maior else 1f
                 val peq = if (esc < 1f) Bitmap.createScaledBitmap(b, (b.width * esc).toInt(), (b.height * esc).toInt(), true) else b
-                val out = java.io.ByteArrayOutputStream()
-                peq.compress(Bitmap.CompressFormat.JPEG, 80, out)
-                Print(peq, Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+                Print(peq, b) {
+                    val out = java.io.ByteArrayOutputStream()
+                    peq.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                    Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                }
             } catch (_: Throwable) { null }
         }
         var bytes: ByteArray? = null
@@ -658,9 +709,11 @@ object SalaBot {
             val maior = maxOf(b.width, b.height)
             val esc = if (maior > 1600) 1600f / maior else 1f
             val peq = if (esc < 1f) Bitmap.createScaledBitmap(b, (b.width * esc).toInt(), (b.height * esc).toInt(), true) else b
-            val out = java.io.ByteArrayOutputStream()
-            peq.compress(Bitmap.CompressFormat.JPEG, 80, out)
-            Print(peq, Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+            Print(peq, b) {
+                val out = java.io.ByteArrayOutputStream()
+                peq.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            }
         } catch (_: Throwable) { null }
     }
 
@@ -672,34 +725,62 @@ object SalaBot {
      * linha do "ID" ou logo ao lado/embaixo. Se não achar certinho (ou achar 2 números diferentes), devolve null
      * e quem chamou usa a IA do servidor, como antes
      */
-    private fun lerIdNoCelular(bmp: Bitmap): String? {
+    /** o número que o leitor achou e onde ele está na imagem */
+    private class Lido(val id: String, val caixa: android.graphics.Rect?)
+    private class Linha(val t: String, val r: android.graphics.Rect?)
+
+    /** passa o leitor do Google numa imagem e devolve as linhas de texto (null = o leitor falhou) */
+    private fun linhasDoLeitor(bmp: Bitmap): List<Linha>? {
         val rec = com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS)
-        try {
+        return try {
             val txt = com.google.android.gms.tasks.Tasks.await(rec.process(com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0)), 8, java.util.concurrent.TimeUnit.SECONDS)
-            class L(val t: String, val r: android.graphics.Rect?)
-            val linhas = txt.textBlocks.flatMap { b -> b.lines.map { L(it.text, it.boundingBox) } }
-            // letras que o leitor confunde com número, só dentro de "palavras" que são quase só número
-            fun num(t: String): List<String> = Regex("[0-9OoIl|]{6,14}").findAll(t).map { m ->
-                m.value.replace('O', '0').replace('o', '0').replace('I', '1').replace('l', '1').replace('|', '1')
-            }.filter { it.count { ch -> ch.isDigit() } == it.length && it.length in 6..12 }.toList()
-            val achados = LinkedHashSet<String>()
-            for (l in linhas) {
-                if (!Regex("\\bID\\b", RegexOption.IGNORE_CASE).containsMatchIn(l.t)) continue
-                val naLinha = num(l.t)
-                if (naLinha.isNotEmpty()) { achados.addAll(naLinha); continue }
-                // número em outra linha: o mais perto, à direita ou logo embaixo do "ID"
-                val r = l.r ?: continue
-                linhas.filter { it !== l && it.r != null && num(it.t).isNotEmpty() }
-                    .minByOrNull { o -> val q = o.r!!; Math.abs(q.centerY() - r.centerY()) + Math.abs(q.left - r.right).coerceAtLeast(0) }
-                    ?.let { o -> val q = o.r!!; if (Math.abs(q.centerY() - r.centerY()) < r.height() * 3) achados.addAll(num(o.t)) }
-            }
-            return if (achados.size == 1) achados.first() else null
+            txt.textBlocks.flatMap { b -> b.lines.map { Linha(it.text, it.boundingBox) } }
         } catch (e: Throwable) {
             log("leitor do celular: ${e.message ?: e.javaClass.simpleName}")
-            return null
+            null
         } finally {
             try { rec.close() } catch (_: Throwable) {}
         }
+    }
+
+    /** letras que o leitor confunde com número, só dentro de "palavras" que são quase só número */
+    private fun numeros(t: String): List<String> = Regex("[0-9OoIl|]{6,14}").findAll(t).map { m ->
+        m.value.replace('O', '0').replace('o', '0').replace('I', '1').replace('l', '1').replace('|', '1')
+    }.filter { it.count { ch -> ch.isDigit() } == it.length && it.length in 6..12 }.toList()
+
+    private fun lerIdNoCelular(bmp: Bitmap): Lido? {
+        val linhas = linhasDoLeitor(bmp) ?: return null
+        val achados = LinkedHashMap<String, android.graphics.Rect?>()
+        for (l in linhas) {
+            if (!Regex("\\bID\\b", RegexOption.IGNORE_CASE).containsMatchIn(l.t)) continue
+            val naLinha = numeros(l.t)
+            if (naLinha.isNotEmpty()) { naLinha.forEach { achados.putIfAbsent(it, l.r) }; continue }
+            // número em outra linha: o mais perto, à direita ou logo embaixo do "ID"
+            val r = l.r ?: continue
+            linhas.filter { it !== l && it.r != null && numeros(it.t).isNotEmpty() }
+                .minByOrNull { o -> val q = o.r!!; Math.abs(q.centerY() - r.centerY()) + Math.abs(q.left - r.right).coerceAtLeast(0) }
+                ?.let { o -> val q = o.r!!; if (Math.abs(q.centerY() - r.centerY()) < r.height() * 3) numeros(o.t).forEach { achados.putIfAbsent(it, q) } }
+        }
+        return if (achados.size == 1) achados.entries.first().let { Lido(it.key, it.value) } else null
+    }
+
+    /**
+     * confere o número: recorta o pedaço da tela em volta dele, aumenta 2x e lê de novo. O leitor erra mais
+     * em letra pequena (ex.: comia o 1º dígito); no pedaço aumentado o mesmo número tem que aparecer inteiro
+     */
+    private fun confereId(bmp: Bitmap, l: Lido): Boolean {
+        val r = l.caixa ?: return false
+        return try {
+            val mx = r.height() * 2
+            val x0 = (r.left - mx).coerceIn(0, bmp.width - 1)
+            val y0 = (r.top - r.height()).coerceIn(0, bmp.height - 1)
+            val x1 = (r.right + mx).coerceIn(x0 + 1, bmp.width)
+            val y1 = (r.bottom + r.height()).coerceIn(y0 + 1, bmp.height)
+            val corte = Bitmap.createBitmap(bmp, x0, y0, x1 - x0, y1 - y0)
+            val grande = Bitmap.createScaledBitmap(corte, corte.width * 2, corte.height * 2, true)
+            val linhas = linhasDoLeitor(grande) ?: return false
+            linhas.any { numeros(it.t).contains(l.id) }
+        } catch (_: Throwable) { false }
     }
 
     @Volatile private var leitorPronto = false
@@ -708,7 +789,7 @@ object SalaBot {
         if (leitorPronto) return
         leitorPronto = true
         Thread {
-            try { lerIdNoCelular(Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)) } catch (_: Throwable) {}
+            try { linhasDoLeitor(Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)) } catch (_: Throwable) {}
         }.also { it.isDaemon = true }.start()
     }
 

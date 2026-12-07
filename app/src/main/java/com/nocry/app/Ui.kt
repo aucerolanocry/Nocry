@@ -1238,8 +1238,9 @@ object Ui {
         }))
     }
 
-    fun dialogTexto(c: Context, titulo: String, dica: String, onOk: (String) -> Unit) {
+    fun dialogTexto(c: Context, titulo: String, dica: String, inicial: String = "", onOk: (String) -> Unit) {
         val e = field(c, dica, false)
+        if (inicial.isNotEmpty()) { e.setText(inicial); e.setSelection(inicial.length) }
         janela(c, titulo, e, listOf(Triple("cancelar", false) {}, Triple("ok", true) { onOk(e.text.toString()) }))
     }
 
