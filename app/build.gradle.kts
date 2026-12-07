@@ -104,6 +104,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // QR code do pix
     implementation("com.google.zxing:core:3.5.3")
+    // ler o ID da sala no próprio celular (leitor de texto do Google; o modelo vem pelo Google Play Services, o app cresce ~260 KB)
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.2")
     // painel de erros (so liga com o SENTRY_DSN)
     implementation("io.sentry:sentry-android:8.16.0")
 }

@@ -540,21 +540,45 @@ object SalaBot {
                 }
                 Thread.sleep(if (velocidade == 0) 3000 else 1500)
                 estado = "lendo o ID na tela..."; versao++
-                val img = print() ?: run { estado = "Não consegui tirar o print."; return@Thread }
+                val tp = SystemClock.uptimeMillis()
+                val pr = printTela() ?: run { estado = "Não consegui tirar o print."; return@Thread }
+                val img = pr.b64
                 try { printFim(app).writeBytes(Base64.decode(img, Base64.DEFAULT)); Prefs.gravaNum("sala_fim_t", System.currentTimeMillis()) } catch (_: Throwable) {}
-                val j = Comunidade.x(app, "sala_ler", JSONObject().put("img", img))
-                if (j == null) { estado = "Sem internet pra ler o ID."; return@Thread }
-                if (!j.optBoolean("ok")) { estado = "Não achei o ID da sala no print: os toques não chegaram na sala. Veja abaixo como a tela ficou."; return@Thread }
-                val senhaLida = j.optString("senha").ifEmpty { senha }
-                res = JSONObject().put("id", j.optString("id")).put("senha", senhaLida)
+                // 1º o leitor do próprio celular (menos de 1 s, sem internet). Nas 3 primeiras vezes confere com a IA do servidor
+                val tl = SystemClock.uptimeMillis()
+                val local = lerIdNoCelular(pr.bmp)
+                val msLocal = SystemClock.uptimeMillis() - tl
+                var idLido: String
+                var senhaLida = senha
+                if (local != null && acertosLeitor >= 3) {
+                    idLido = local
+                    log("li o ID no celular em $msLocal ms (print ${tl - tp} ms)")
+                } else {
+                    val j = Comunidade.x(app, "sala_ler", JSONObject().put("img", img))
+                    if (j == null) {
+                        if (local == null) { estado = "Sem internet pra ler o ID."; return@Thread }
+                        idLido = local
+                    } else if (!j.optBoolean("ok")) {
+                        if (local == null) { estado = "Não achei o ID da sala no print: os toques não chegaram na sala. Veja abaixo como a tela ficou."; return@Thread }
+                        idLido = local
+                    } else {
+                        idLido = j.optString("id")
+                        j.optString("senha").takeIf { it.isNotEmpty() }?.let { senhaLida = it }
+                        when {
+                            local == null -> log("o leitor do celular não achou o ID (${msLocal} ms): usei a IA do servidor")
+                            local == idLido -> { acertosLeitor = acertosLeitor + 1; log("leitor do celular acertou igual ao servidor ($acertosLeitor de 3) em $msLocal ms") }
+                            else -> { acertosLeitor = 0; log("leitor do celular leu $local e o servidor $idLido: fico com o servidor e confiro de novo") }
+                        }
+                    }
+                }
+                res = JSONObject().put("id", idLido).put("senha", senhaLida)
                 // copiar mostra um aviso na tela: só pode na linha da tela (aqui travava e a notificação não saía)
-                val idLido = j.optString("id")
                 Bg.ui { Loja.copiar(app, "ID da sala", idLido) }
-                Comunidade.notifica(app, ID_NOTIF, "Sala criada · ID ${j.optString("id")}", if (senhaLida.isNotEmpty()) "Senha: $senhaLida · o ID já foi copiado" else "O ID já foi copiado", "sala")
+                Comunidade.notifica(app, ID_NOTIF, "Sala criada · ID $idLido", if (senhaLida.isNotEmpty()) "Senha: $senhaLida · o ID já foi copiado" else "O ID já foi copiado", "sala")
                 Prefs.extraTxt("sala_ultima", res.toString())
                 // deu certo: a tela de antes dos toques era o lobby. Guarda (ou atualiza, se o lobby mudou aos poucos)
                 antesDosToques?.let { a -> if (ref == null) log("aprendi a foto do lobby (${nomeModelo(modelo)})"); guardarLobby(modelo, a) }
-                estado = "Sala criada: ID ${j.optString("id")}" + if (senhaLida.isNotEmpty()) " · senha $senhaLida" else ""
+                estado = "Sala criada: ID $idLido" + if (senhaLida.isNotEmpty()) " · senha $senhaLida" else ""
             } catch (e: Throwable) {
                 estado = "Deu erro: ${e.message ?: "?"}"
                 log("erro criando: $e")
@@ -569,20 +593,88 @@ object SalaBot {
     fun parar() { rodando = false }
 
     /** print da tela pelo ADB, pequeno (JPEG em base64) */
-    private fun print(): String? {
-        val arq = "/data/local/tmp/nocry_sala.png"
-        Adb.exec("screencap -p $arq", 10000)
-        val r = Adb.exec("base64 $arq; rm -f $arq", 30000)
-        if (!r.ok) return null
+    private class Print(val bmp: Bitmap, val b64: String)
+    /** null = ainda não sabe; o screencap deste celular salva em JPEG? (o PNG da tela inteira é bem maior e demora pra chegar) */
+    @Volatile private var jpegOk: Boolean? = null
+
+    /** print da tela pelo ADB, pequeno: imagem (pro leitor do celular) + JPEG em base64 (pro servidor) */
+    private fun printTela(): Print? {
+        var bytes: ByteArray? = null
+        if (jpegOk != false) {
+            val arq = "/data/local/tmp/nocry_sala.jpg"
+            val r = Adb.exec("screencap -j $arq </dev/null >/dev/null 2>&1 && [ -s $arq ] && base64 $arq; rm -f $arq", 30000)
+            val b = try { Base64.decode(r.out.replace(Regex("\\s"), ""), Base64.DEFAULT) } catch (_: Throwable) { null }
+            if (b != null && b.size > 1000 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte()) { bytes = b; jpegOk = true }
+            else { if (jpegOk == null) log("este celular não tira print em JPEG pelo ADB: uso PNG"); jpegOk = false }
+        }
+        if (bytes == null) {
+            val arq = "/data/local/tmp/nocry_sala.png"
+            Adb.exec("screencap -p $arq", 10000)
+            val r = Adb.exec("base64 $arq; rm -f $arq", 30000)
+            if (!r.ok) return null
+            bytes = try { Base64.decode(r.out.replace(Regex("\\s"), ""), Base64.DEFAULT) } catch (_: Throwable) { null } ?: return null
+        }
         return try {
-            val bytes = Base64.decode(r.out.replace(Regex("\\s"), ""), Base64.DEFAULT)
             val b = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
             val maior = maxOf(b.width, b.height)
             val esc = if (maior > 1600) 1600f / maior else 1f
             val peq = if (esc < 1f) Bitmap.createScaledBitmap(b, (b.width * esc).toInt(), (b.height * esc).toInt(), true) else b
             val out = java.io.ByteArrayOutputStream()
             peq.compress(Bitmap.CompressFormat.JPEG, 80, out)
-            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            Print(peq, Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
         } catch (_: Throwable) { null }
     }
+
+    private fun print(): String? = printTela()?.b64
+
+    // ---------------------------------------------------------------- ler o ID no próprio celular
+    /**
+     * leitor de texto do Google (roda no celular, sem internet). Acha o número grande (6 a 12 dígitos) na mesma
+     * linha do "ID" ou logo ao lado/embaixo. Se não achar certinho (ou achar 2 números diferentes), devolve null
+     * e quem chamou usa a IA do servidor, como antes
+     */
+    private fun lerIdNoCelular(bmp: Bitmap): String? {
+        val rec = com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS)
+        try {
+            val txt = com.google.android.gms.tasks.Tasks.await(rec.process(com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0)), 8, java.util.concurrent.TimeUnit.SECONDS)
+            class L(val t: String, val r: android.graphics.Rect?)
+            val linhas = txt.textBlocks.flatMap { b -> b.lines.map { L(it.text, it.boundingBox) } }
+            // letras que o leitor confunde com número, só dentro de "palavras" que são quase só número
+            fun num(t: String): List<String> = Regex("[0-9OoIl|]{6,14}").findAll(t).map { m ->
+                m.value.replace('O', '0').replace('o', '0').replace('I', '1').replace('l', '1').replace('|', '1')
+            }.filter { it.count { ch -> ch.isDigit() } == it.length && it.length in 6..12 }.toList()
+            val achados = LinkedHashSet<String>()
+            for (l in linhas) {
+                if (!Regex("\\bID\\b", RegexOption.IGNORE_CASE).containsMatchIn(l.t)) continue
+                val naLinha = num(l.t)
+                if (naLinha.isNotEmpty()) { achados.addAll(naLinha); continue }
+                // número em outra linha: o mais perto, à direita ou logo embaixo do "ID"
+                val r = l.r ?: continue
+                linhas.filter { it !== l && it.r != null && num(it.t).isNotEmpty() }
+                    .minByOrNull { o -> val q = o.r!!; Math.abs(q.centerY() - r.centerY()) + Math.abs(q.left - r.right).coerceAtLeast(0) }
+                    ?.let { o -> val q = o.r!!; if (Math.abs(q.centerY() - r.centerY()) < r.height() * 3) achados.addAll(num(o.t)) }
+            }
+            return if (achados.size == 1) achados.first() else null
+        } catch (e: Throwable) {
+            log("leitor do celular: ${e.message ?: e.javaClass.simpleName}")
+            return null
+        } finally {
+            try { rec.close() } catch (_: Throwable) {}
+        }
+    }
+
+    @Volatile private var leitorPronto = false
+    /** chama o leitor uma vez com uma imagem vazia: se o modelo ainda não está no celular, o Google Play baixa agora */
+    fun prepararLeitor() {
+        if (leitorPronto) return
+        leitorPronto = true
+        Thread {
+            try { lerIdNoCelular(Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)) } catch (_: Throwable) {}
+        }.also { it.isDaemon = true }.start()
+    }
+
+    /** o leitor do celular já acertou igual à IA do servidor essas vezes: depois de 3, confia só nele */
+    private var acertosLeitor: Int
+        get() = Prefs.lerNum("sala_ocr_ok", 0L).toInt()
+        set(v) = Prefs.gravaNum("sala_ocr_ok", v.toLong())
 }

@@ -650,6 +650,8 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
     // ================================================================ aba Salas
     private fun abaSalas() {
         val c = act
+        // o leitor de texto do celular (lê o ID da sala sem internet): se o modelo não estiver no celular, o Google Play baixa agora
+        if (License.isOwner()) SalaBot.prepararLeitor()
         if (SalaBot.estado.isNotEmpty()) add(Ui.dica(c, SalaBot.estado, if (SalaBot.gravando || SalaBot.rodando) Ui.Dica.INFO else Ui.Dica.OK), 4)
 
         // os modelos: cada tipo de vantagem é uma gravação (no grupo: .cs = Normal, .cscp3cl4 = com vantagens)
