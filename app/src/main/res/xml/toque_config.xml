@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- só do bot de sala (dono): tocar e tirar print rápido, sem ADB. Não lê o conteúdo das telas -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeAnnouncement"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canPerformGestures="true"
+    android:canTakeScreenshot="true"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/toque_desc"
+    android:notificationTimeout="1000" />

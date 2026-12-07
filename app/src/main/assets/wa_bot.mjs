@@ -183,6 +183,25 @@ const msgErro = (p, motivo) => ({
   mentions: quemPediu(p)
 })
 
+// ---------- salas que ficaram prontas enquanto o bot estava fechado ----------
+const emAndamento = new Set()
+let entregando = false
+async function entregarPendentes() {
+  if (entregando || !aberto) return
+  entregando = true
+  try {
+    const { lista } = await nocry('/pendentes')
+    for (const x of lista || []) {
+      if (emAndamento.has(x.rid)) continue      // essa ainda está com a gente (a resposta já vem)
+      const p = { jid: x.jid, chave: x.chave || null, quem: x.quem || null, vant: x.vant || '', m: null }
+      await mudar(p, x.ok ? msgPronta(p, x.id, x.senha) : msgErro(p, x.erro || 'erro desconhecido'))
+      await nocry('/entregue', { rid: x.rid }).catch(() => {})
+      log('mostrei no grupo uma sala que ficou pronta com o bot fechado')
+    }
+  } catch { /* NOCRY fechado: tenta de novo depois */ }
+  finally { entregando = false }
+}
+
 // ---------- a sala da vez ----------
 async function proxima() {
   if (criando || fila.length === 0) return
@@ -196,7 +215,10 @@ async function proxima() {
       if (r?.key) p.chave = r.key
     }
     log('criando sala pro grupo ' + p.jid + (p.vant ? ' com ' + p.vant : ''))
-    const r = await nocry('/sala', { grupo: p.jid, quem: p.quem, modelo: p.modelo }, 240_000)
+    // rid + a mensagem do grupo: se o Termux for fechado no meio, o NOCRY guarda a sala e o bot mostra quando voltar
+    p.rid = crypto.randomBytes(6).toString('hex')
+    emAndamento.add(p.rid)
+    const r = await nocry('/sala', { grupo: p.jid, quem: p.quem, modelo: p.modelo, rid: p.rid, chave: p.chave, vant: p.vant }, 240_000)
     if (r.ok) {
       await mudar(p, msgPronta(p, r.id, r.senha))
       // o dono pode ligar: ID e senha sozinhos, cada um numa mensagem, pra copiar
@@ -205,10 +227,13 @@ async function proxima() {
         if (r.senha) await enviar(p.jid, { text: String(r.senha) })
       }
     } else await mudar(p, msgErro(p, r.erro || 'erro desconhecido'))
+    await nocry('/entregue', { rid: p.rid }).catch(() => {})
   } catch (e) {
     await mudar(p, msgErro(p, 'o NOCRY não respondeu'))
+    if (p.rid) nocry('/entregue', { rid: p.rid }).catch(() => {})
     log('erro na sala: ' + e.message)
   } finally {
+    if (p.rid) emAndamento.delete(p.rid)
     criando = false
     setTimeout(proxima, 1500)
   }
@@ -352,6 +377,7 @@ setInterval(async () => {
     return
   }
   if (saindo) return
+  if (config.pendentes > 0) entregarPendentes()
   // o dono pediu outro código (número novo ou o anterior venceu)
   if (config.versao !== versaoNumero && !sock?.authState?.creds?.registered) {
     if (parado) { parado = false; codigos = 0; conectar(); return }

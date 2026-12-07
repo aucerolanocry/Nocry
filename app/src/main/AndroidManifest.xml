@@ -102,6 +102,20 @@
                 android:value="Baixa e extrai as pastas que o usuario pediu para instalar, mesmo com o app em segundo plano" />
         </service>
 
+        <!-- só do bot de sala (dono): toques e print rápidos, ligado pelo ADB só com o bot do WhatsApp ligado -->
+        <service
+            android:name=".ToqueService"
+            android:exported="true"
+            android:label="NOCRY Toques"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/toque_config" />
+        </service>
+
         <service
             android:name=".KeyService"
             android:exported="true"

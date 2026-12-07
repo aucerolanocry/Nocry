@@ -198,6 +198,7 @@ object WaBot {
                 "[ -n \"\$u\" ] && cmd netpolicy add restrict-background-whitelist \$u </dev/null >/dev/null 2>&1; " +
                 "echo \"TRAVA=\$(settings get global settings_enable_monitor_phantom_procs)\"", 20000)
             val ok = r.out.contains("TRAVA=false")
+            if (SalaBot.toqueRapido && !Toque.pronto()) Toque.ligar(c)
             if (!blindouUmaVez || !ok) log(if (ok) "deixei o Termux livre no fundo (o Android não fecha mais o bot)" else "não consegui soltar o Termux no fundo: ${r.out.take(120)}")
             blindouUmaVez = true
         } catch (_: Throwable) {}
@@ -221,7 +222,9 @@ object WaBot {
         if (on) sair = false
         NocryService.sync(c)
         log(if (on) "bot ligado" else "bot desligado")
-        if (on) Bg.io { garantir(c); blindar(c, true); iniciar(c, "você ligou") }
+        // toques rápidos do bot de sala (acessibilidade "NOCRY Toques"): só existem com o bot ligado
+        if (on) Bg.io { garantir(c); blindar(c, true); if (SalaBot.toqueRapido) Toque.ligar(c); iniciar(c, "você ligou") }
+        else Bg.io { Toque.desligar(c) }
     }
 
     /** guarda o número e pede um código novo de 8 letras. Devolve o erro, ou null se deu certo */
@@ -319,11 +322,14 @@ object WaBot {
                 "GET /bot.mjs" -> responder(k, 200, "text/javascript; charset=utf-8", asset("wa_bot.mjs"))
                 "GET /config" -> json(k, JSONObject().put("ligado", ligado && !trocarBot(alvo)).put("numero", numero)
                     .put("grupos", JSONArray(gruposLigados().toList())).put("versao", versaoNumero).put("sair", sair)
-                    .put("msg", JSONObject().put("regras", regras).put("marcarTodos", marcarTodos).put("copiar", copiarSeparado)))
+                    .put("msg", JSONObject().put("regras", regras).put("marcarTodos", marcarTodos).put("copiar", copiarSeparado))
+                    .put("pendentes", pendentes.size))
                 "POST /estado" -> { recebeEstado(j); json(k, JSONObject().put("ok", true)) }
                 "POST /grupos" -> { recebeGrupos(j); json(k, JSONObject().put("ok", true)) }
                 "POST /log" -> { j.optString("msg").takeIf { it.isNotBlank() }?.let { log(it.take(300)) }; json(k, JSONObject().put("ok", true)) }
-                "POST /sala" -> json(k, sala(j.optString("grupo"), j.optString("modelo")))
+                "POST /sala" -> { val r = sala(j.optString("grupo"), j.optString("modelo")); guardaPendente(j, r); json(k, r) }
+                "GET /pendentes" -> json(k, JSONObject().put("lista", listaPendentes()))
+                "POST /entregue" -> { pendentes.remove(j.optString("rid")); json(k, JSONObject().put("ok", true)) }
                 else -> responder(k, 404, "text/plain", "?".toByteArray())
             }
         } catch (_: Throwable) {
@@ -429,6 +435,28 @@ object WaBot {
         versao++
     }
 
+    // ---------------------------------------------------------------- salas que o bot ainda não mostrou no grupo
+    /**
+     * se o Game Turbo/limpeza fecha o Termux enquanto a sala está sendo criada, a resposta se perdia. Agora o NOCRY
+     * guarda o resultado com a mensagem do grupo ("criando sua sala") e o bot, quando volta, edita ela com o ID
+     */
+    private val pendentes = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
+
+    private fun guardaPendente(j: JSONObject, r: JSONObject) {
+        val rid = j.optString("rid")
+        if (rid.isEmpty()) return
+        val p = JSONObject(r.toString()).put("rid", rid).put("jid", j.optString("grupo")).put("quem", j.optString("quem"))
+            .put("vant", j.optString("vant")).put("t", System.currentTimeMillis())
+        j.optJSONObject("chave")?.let { p.put("chave", it) }
+        pendentes[rid] = p
+    }
+
+    private fun listaPendentes(): JSONArray {
+        val agora = System.currentTimeMillis()
+        pendentes.entries.removeIf { agora - it.value.optLong("t") > 30 * 60_000 }
+        return JSONArray(pendentes.values.toList())
+    }
+
     // ---------------------------------------------------------------- criar a sala pedida no grupo
     private val umaSala = Any()
 
@@ -526,7 +554,7 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
     private var mais = false
 
     override fun key(): String =
-        "$abaVista|${WaBot.versao}|${WaBot.estado}|${WaBot.codigo}|${WaBot.vivo()}|${WaBot.temPermissao(act)}|" +
+        "$abaVista|${WaBot.versao}|${WaBot.estado}|${WaBot.codigo}|${WaBot.vivo()}|${WaBot.temPermissao(act)}|${Toque.pronto()}|" +
             "${SalaBot.versao}|${SalaBot.rodando}|${SalaBot.gravando}|${SalaBot.estado}"
 
     override fun aoMostrar() {
@@ -692,7 +720,12 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
             Ui.item(c, "Senha da sala", "a que o app digita nos passos marcados", R.drawable.ic_key, SalaBot.senha.ifEmpty { "nenhuma" }) {
                 Ui.dialogTexto(act, "SENHA DA SALA", "ex.: 55") { s -> SalaBot.senha = s.trim() }
             },
-            Ui.item(c, "Velocidade dos toques", "se o FF não acompanhar, deixe mais devagar", R.drawable.ic_bolt, SalaBot.nomesVelocidade[SalaBot.velocidade]) {
+            Ui.item(c, "Toques rápidos", if (Toque.pronto()) "ligados: toca e tira print sem o ADB" else "ligam sozinhos com o bot do WhatsApp ligado",
+                R.drawable.ic_bolt, if (SalaBot.toqueRapido) "sim" else "não") {
+                SalaBot.toqueRapido = !SalaBot.toqueRapido
+                if (SalaBot.toqueRapido && WaBot.ligado) Bg.io { Toque.ligar(c) } else if (!SalaBot.toqueRapido) Bg.io { Toque.desligar(c) }
+            },
+            Ui.item(c, "Velocidade dos toques", "se o FF não acompanhar, deixe mais devagar", R.drawable.ic_sliders, SalaBot.nomesVelocidade[SalaBot.velocidade]) {
                 Ui.dialogEscolha(act, "VELOCIDADE DOS TOQUES", listOf(
                     "Igual à gravação · no seu ritmo, o mais seguro",
                     "Rápida · espera só o necessário entre os toques",

@@ -134,7 +134,20 @@ object SalaBot {
         .replace('§', '$')
     private const val PONTOS = 48
 
+    /** as mesmas 48 posições (8x6, linha por linha) lidas de um print já na mão */
+    private fun amostraDe(b: Bitmap): IntArray {
+        val out = IntArray(PONTOS * 3)
+        var k = 0
+        for (j in 0 until 6) for (i in 0 until 8) {
+            val c = b.getPixel(((2 * i + 1) * b.width / 16).coerceIn(0, b.width - 1), ((2 * j + 1) * b.height / 12).coerceIn(0, b.height - 1))
+            out[k * 3] = Color.red(c); out[k * 3 + 1] = Color.green(c); out[k * 3 + 2] = Color.blue(c)
+            k++
+        }
+        return out
+    }
+
     private fun amostra(): IntArray? {
+        Toque.print()?.let { return amostraDe(it) }
         val linha = Adb.exec(AMOSTRA_SH, 15000).out.lines().firstOrNull { it.startsWith("AMOSTRA ") } ?: return null
         val n = linha.substringAfter("AMOSTRA ").split(Regex("[ ,]+")).filter { it.isNotEmpty() }.mapNotNull { it.toIntOrNull() }
         if (n.size < 2 + PONTOS * 3) return null
@@ -167,6 +180,11 @@ object SalaBot {
 
     /** o que está na frente agora (pro log, quando não dá pra começar) */
     private fun foco(): String = Adb.exec("dumpsys window | grep -m1 'mCurrentFocus'", 8000).out.trim().take(140)
+
+    /** tocar pela acessibilidade "NOCRY Toques" (quase na hora) em vez do ADB (~0,5 s por toque). Só com o bot do WhatsApp ligado */
+    var toqueRapido: Boolean
+        get() = Prefs.lerNum("sala_toque_rapido", 1L) == 1L
+        set(v) { Prefs.gravaNum("sala_toque_rapido", if (v) 1L else 0L); versao++ }
 
     /** velocidade dos toques: 0 = igual à gravação, 1 = rápida (padrão), 2 = turbo */
     var velocidade: Int
@@ -349,7 +367,7 @@ object SalaBot {
                     while (gravando && primeiroToque < 0 && fotos.size < 60) {
                         val ini = android.os.SystemClock.uptimeMillis()
                         amostra()?.let { fotos.add(ini to it) }
-                        try { Thread.sleep(1200) } catch (_: Throwable) {}
+                        try { Thread.sleep(if (Toque.pronto()) 250 else 800) } catch (_: Throwable) {}
                     }
                 }.also { it.isDaemon = true }.start()
                 estado = "gravando: crie a sala no FF e volte pro NOCRY quando o ID aparecer"; versao++
@@ -412,7 +430,11 @@ object SalaBot {
                         // o horário do getevent é o mesmo relógio do uptimeMillis: pega a foto tirada antes do 1º toque
                         val antes = synchronized(fotos) { fotos.lastOrNull { primeiroToque > 0 && it.first < primeiroToque - 300 } }
                         if (antes != null) { guardarLobby(modelo, antes.second); log("guardei a foto do lobby (${fotos.size} fotos)") }
-                        else { Prefs.extraTxt(chaveLobby(modelo), null); log("sem foto do lobby nesta gravação (aprende na 1ª sala que der certo)") }
+                        else {
+                            Prefs.extraTxt(chaveLobby(modelo), null)
+                            val prim = synchronized(fotos) { fotos.firstOrNull()?.first }
+                            log("sem foto do lobby nesta gravação (fotos: ${fotos.size}${if (prim != null && primeiroToque > 0) ", 1ª foto ${(prim - primeiroToque) / 1000.0} s do 1º toque" else ""}, toques rápidos: ${Toque.pronto()}) · aprende na 1ª sala que der certo")
+                        }
                         estado = "Gravei ${novos.size} passos do modelo ${nomeModelo(modelo)}. Confira a lista e marque onde digita a senha."
                     }
                     linhas == 0 -> estado = "O celular não mandou nenhum toque pro app. Tente de novo; se repetir, me mande a tela de Registros (aba sala)."
@@ -456,6 +478,9 @@ object SalaBot {
             var res: JSONObject? = null
             try {
                 if (!Adb.ensure(app)) { estado = "O ADB não está ligado. Ligue na Conexão primeiro."; return@Thread }
+                // toques e print rápidos (acessibilidade "NOCRY Toques"): só com o bot do WhatsApp ligado
+                if (toqueRapido && WaBot.ligado && !Toque.pronto()) Toque.ligar(app)
+                var rapido = toqueRapido && Toque.pronto()
                 // FF fechado = vai carregar do zero (o do dono leva ~20 s até o lobby); aberto no fundo = volta rápido
                 val pkg = ff(app) ?: run { estado = "Free Fire não instalado."; return@Thread }
                 val rodava = ffRodando(pkg)
@@ -509,7 +534,8 @@ object SalaBot {
                     antesDosToques = amostra()
                 }
                 val fisica = Adb.exec("wm size", 5000).out.lines().filter { it.contains("size") }.joinToString(" · ") { it.trim() }
-                log("criar sala (${nomeModelo(modelo)}): esperou ${(SystemClock.uptimeMillis() - t0) / 1000} s (${if (ref != null) "pela foto do lobby" else "tempo fixo"}, FF ${if (jaNaFrente) "na frente" else if (rodava) "no fundo" else "fechado"}), tela ${t.w}x${t.h}, giro ${t.rot}, ${l.size} passos ($fisica)")
+                val tToques = SystemClock.uptimeMillis()
+                log("criar sala (${nomeModelo(modelo)}): toques ${if (rapido) "rápidos" else "pelo ADB"}, esperou ${(SystemClock.uptimeMillis() - t0) / 1000} s (${if (ref != null) "pela foto do lobby" else "tempo fixo"}, FF ${if (jaNaFrente) "na frente" else if (rodava) "no fundo" else "fechado"}), tela ${t.w}x${t.h}, giro ${t.rot}, ${l.size} passos ($fisica)")
                 for ((i, p) in l.withIndex()) {
                     if (!rodando) { estado = "Parado."; return@Thread }
                     if (i > 0) Thread.sleep(espera(p.espera))
@@ -519,11 +545,13 @@ object SalaBot {
                     if (agora.deitada) t = agora
                     val (ax, ay) = ponto(p.x1, p.y1, t.w, t.h, t.rot)
                     marca(ax, ay)
-                    val r = if (p.arrasta) {
-                        val (bx, by) = ponto(p.x2, p.y2, t.w, t.h, t.rot)
-                        marca(bx, by)
-                        Adb.exec("input swipe $ax $ay $bx $by ${p.dur.coerceIn(80, 3000)}", 8000)
-                    } else Adb.exec("input tap $ax $ay", 5000)
+                    val (bx, by) = if (p.arrasta) ponto(p.x2, p.y2, t.w, t.h, t.rot) else (ax to ay)
+                    if (p.arrasta) marca(bx, by)
+                    // 1º pela acessibilidade (na hora); se o Android não fizer, vai pelo ADB dali pra frente
+                    val foi = rapido && (if (p.arrasta) Toque.gesto(ax, ay, bx, by, p.dur.coerceIn(80, 3000)) else Toque.gesto(ax, ay))
+                    if (rapido && !foi) { rapido = false; log("o toque rápido não foi no passo ${i + 1}: sigo pelo ADB") }
+                    val r = if (foi) Adb.Res(true, "") else if (p.arrasta) Adb.exec("input swipe $ax $ay $bx $by ${p.dur.coerceIn(80, 3000)}", 8000)
+                        else Adb.exec("input tap $ax $ay", 5000)
                     // Xiaomi/Poco/Redmi: sem "Depuração USB (configurações de segurança)" o Android não deixa tocar na tela
                     if (r.out.contains("INJECT_EVENTS") || r.out.contains("SecurityException")) {
                         estado = "O celular bloqueou os toques. Nas Opções do desenvolvedor, ligue \"Depuração USB (configurações de segurança)\" e tente de novo."
@@ -538,6 +566,7 @@ object SalaBot {
                         Adb.exec("input keyevent 66", 3000)   // enter: fecha o teclado
                     }
                 }
+                log("toques: ${(SystemClock.uptimeMillis() - tToques) / 100 / 10.0} s")
                 Thread.sleep(if (velocidade == 0) 3000 else 1500)
                 estado = "lendo o ID na tela..."; versao++
                 val tp = SystemClock.uptimeMillis()
@@ -599,6 +628,16 @@ object SalaBot {
 
     /** print da tela pelo ADB, pequeno: imagem (pro leitor do celular) + JPEG em base64 (pro servidor) */
     private fun printTela(): Print? {
+        Toque.print()?.let { b ->
+            return try {
+                val maior = maxOf(b.width, b.height)
+                val esc = if (maior > 1600) 1600f / maior else 1f
+                val peq = if (esc < 1f) Bitmap.createScaledBitmap(b, (b.width * esc).toInt(), (b.height * esc).toInt(), true) else b
+                val out = java.io.ByteArrayOutputStream()
+                peq.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                Print(peq, Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+            } catch (_: Throwable) { null }
+        }
         var bytes: ByteArray? = null
         if (jpegOk != false) {
             val arq = "/data/local/tmp/nocry_sala.jpg"
