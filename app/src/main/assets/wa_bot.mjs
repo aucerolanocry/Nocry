@@ -94,6 +94,21 @@ function ehAdm(meta, quem, alt) {
   return !!p && (p.admin === 'admin' || p.admin === 'superadmin')
 }
 
+// ---------- cada pedido uma vez só ----------
+// quando o bot reconecta, o WhatsApp entrega de novo as mensagens recentes: sem isso o mesmo .cs criava sala várias vezes
+const VISTOS = 'vistos.json'
+let vistos = []
+try { vistos = JSON.parse(fs.readFileSync(VISTOS, 'utf8')) } catch { vistos = [] }
+const vistosSet = new Set(vistos)
+function jaVi(id) {
+  if (!id) return false
+  if (vistosSet.has(id)) return true
+  vistosSet.add(id); vistos.push(id)
+  while (vistos.length > 500) vistosSet.delete(vistos.shift())
+  try { fs.writeFileSync(VISTOS, JSON.stringify(vistos)) } catch { /* sem disco: fica só na memória */ }
+  return false
+}
+
 // ---------- fila de salas (uma por vez, até 3 esperando) ----------
 const fila = []
 let criando = false
@@ -110,6 +125,13 @@ async function enviar(jid, conteudo, m) {
       return r || null
     } catch (e) {
       log(`não consegui responder (${i}ª tentativa): ${e.message}`)
+      if (conteudo.mentionAll) {
+        // o WhatsApp recusou o @todos (ex.: o número do bot não é ADM): daqui pra frente vai só a marcação de cada um
+        todosRecusado = true
+        conteudo = { ...conteudo }; delete conteudo.mentionAll
+        log('o WhatsApp não aceitou o @todos: mando com a marcação de cada um')
+        continue
+      }
       await dorme(4000)
     }
   }
@@ -137,28 +159,31 @@ const arroba = (q) => '@' + String(q || '').split('@')[0].split(':')[0]
 const opcoes = () => config.msg || {}
 const quemPediu = (p) => p.quem ? [p.quem] : []
 
-/** a 1ª mensagem de cada pedido avisa: quem pediu e (se ligado) todo mundo do grupo, sem encher de @ */
-async function marcados(p) {
-  let l = quemPediu(p)
-  if (opcoes().marcarTodos !== false) {
-    try {
-      const meta = await grupoMeta(p.jid)
-      l = [...new Set([...l, ...meta.participants.map(x => x.id).filter(Boolean)])]
-    } catch { /* sem a lista agora: marca só quem pediu */ }
-  }
-  return l
+/** a 1ª mensagem de cada pedido avisa: quem pediu e (se ligado) todo mundo do grupo, com o @todos do WhatsApp */
+let todosRecusado = false
+async function marcacao(p) {
+  const base = quemPediu(p)
+  if (opcoes().marcarTodos === false) return { mentions: base, todos: false }
+  let l = base
+  try {
+    const meta = await grupoMeta(p.jid)
+    l = [...new Set([...base, ...meta.participants.map(x => x.id).filter(Boolean)])]
+  } catch { /* sem a lista agora: o @todos ainda avisa */ }
+  return { mentions: l, todos: !todosRecusado }
 }
 
 const linhaVant = (p, negrito) => p.vant ? [negrito ? `🎁 *VANTAGENS:* ${p.vant}` : `🎁 Vantagens: ${p.vant}`] : []
 
-const msgCriando = (p, mencoes) => ({
-  text: ['⏳ *CRIANDO SUA SALA NOCRY...*', `👤 Pedido por ${arroba(p.quem)}`, ...linhaVant(p)].join('\n'),
-  mentions: mencoes || quemPediu(p)
+const msgCriando = (p, mk) => ({
+  text: ['⏳ *CRIANDO SUA SALA NOCRY...*', `👤 Pedido por ${arroba(p.quem)}`, ...linhaVant(p), ...(mk?.todos ? ['📢 @todos'] : [])].join('\n'),
+  mentions: mk?.mentions || quemPediu(p),
+  ...(mk?.todos ? { mentionAll: true } : {})
 })
 
-const msgFila = (p, mencoes) => ({
-  text: ['⏳ *NA FILA*', `A sua é a próxima, ${arroba(p.quem)} 🎮`, ...linhaVant(p)].join('\n'),
-  mentions: mencoes || quemPediu(p)
+const msgFila = (p, mk) => ({
+  text: ['⏳ *NA FILA*', `A sua é a próxima, ${arroba(p.quem)} 🎮`, ...linhaVant(p), ...(mk?.todos ? ['📢 @todos'] : [])].join('\n'),
+  mentions: mk?.mentions || quemPediu(p),
+  ...(mk?.todos ? { mentionAll: true } : {})
 })
 
 const msgFilaCheia = () => ({ text: '⏳ *FILA CHEIA*\nJá tem 3 salas na fila. Manda de novo daqui a pouco 🙏', mentions: [] })
@@ -211,7 +236,7 @@ async function proxima() {
     // quem estava na fila já tem mensagem (e já avisou todo mundo): ela vira "criando"
     if (p.chave) await mudar(p, msgCriando(p))
     else {
-      const r = await enviar(p.jid, msgCriando(p, await marcados(p)), p.m)
+      const r = await enviar(p.jid, msgCriando(p, await marcacao(p)), p.m)
       if (r?.key) p.chave = r.key
     }
     log('criando sala pro grupo ' + p.jid + (p.vant ? ' com ' + p.vant : ''))
@@ -259,6 +284,7 @@ async function tratar(m) {
   const c = normalizeMessageContent(m.message)
   const modelo = pedidoDeSala(c?.conversation || c?.extendedTextMessage?.text || '')
   if (modelo === null) return
+  if (jaVi(jid + '|' + (m.key.id || ''))) return      // esse .cs já foi atendido
   const quando = Number(m.messageTimestamp || 0) * 1000
   if (quando && Date.now() - quando > 120_000) return      // mensagem velha (chegou depois de reconectar): ignora
   const quem = m.key.participant || (m.key.fromMe && sock.user?.id ? jidNormalizedUser(sock.user.id) : null)
@@ -271,7 +297,7 @@ async function tratar(m) {
   const p = { jid, m, quem, modelo, vant: modelo ? modelo.match(/[a-z]+[0-9]+/g).map(x => x.toUpperCase()).join(' · ') : '', chave: null }
   if (fila.length >= 3) { await enviar(jid, msgFilaCheia(), m); return }
   if (criando || fila.length > 0) {
-    const r = await enviar(jid, msgFila(p, await marcados(p)), m)
+    const r = await enviar(jid, msgFila(p, await marcacao(p)), m)
     if (r?.key) p.chave = r.key
   }
   fila.push(p)
