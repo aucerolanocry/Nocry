@@ -147,7 +147,7 @@ object SalaBot {
     }
 
     private fun amostra(): IntArray? {
-        Toque.print()?.let { return amostraDe(it) }
+        ToqueRapido.print()?.let { return amostraDe(it) }
         val linha = Adb.exec(AMOSTRA_SH, 15000).out.lines().firstOrNull { it.startsWith("AMOSTRA ") } ?: return null
         val n = linha.substringAfter("AMOSTRA ").split(Regex("[ ,]+")).filter { it.isNotEmpty() }.mapNotNull { it.toIntOrNull() }
         if (n.size < 2 + PONTOS * 3) return null
@@ -367,7 +367,7 @@ object SalaBot {
                     while (gravando && primeiroToque < 0 && fotos.size < 60) {
                         val ini = android.os.SystemClock.uptimeMillis()
                         amostra()?.let { fotos.add(ini to it) }
-                        try { Thread.sleep(if (Toque.pronto()) 250 else 800) } catch (_: Throwable) {}
+                        try { Thread.sleep(if (ToqueRapido.pronto()) 250 else 800) } catch (_: Throwable) {}
                     }
                 }.also { it.isDaemon = true }.start()
                 estado = "gravando: crie a sala no FF e volte pro NOCRY quando o ID aparecer"; versao++
@@ -433,7 +433,7 @@ object SalaBot {
                         else {
                             Prefs.extraTxt(chaveLobby(modelo), null)
                             val prim = synchronized(fotos) { fotos.firstOrNull()?.first }
-                            log("sem foto do lobby nesta gravação (fotos: ${fotos.size}${if (prim != null && primeiroToque > 0) ", 1ª foto ${(prim - primeiroToque) / 1000.0} s do 1º toque" else ""}, toques rápidos: ${Toque.pronto()}) · aprende na 1ª sala que der certo")
+                            log("sem foto do lobby nesta gravação (fotos: ${fotos.size}${if (prim != null && primeiroToque > 0) ", 1ª foto ${(prim - primeiroToque) / 1000.0} s do 1º toque" else ""}, toques rápidos: ${ToqueRapido.pronto()}) · aprende na 1ª sala que der certo")
                         }
                         estado = "Gravei ${novos.size} passos do modelo ${nomeModelo(modelo)}. Confira a lista e marque onde digita a senha."
                     }
@@ -479,8 +479,8 @@ object SalaBot {
             try {
                 if (!Adb.ensure(app)) { estado = "O ADB não está ligado. Ligue na Conexão primeiro."; return@Thread }
                 // toques e print rápidos (acessibilidade "NOCRY Toques"): só com o bot do WhatsApp ligado
-                if (toqueRapido && WaBot.ligado && !Toque.pronto()) Toque.ligar(app)
-                var rapido = toqueRapido && Toque.pronto()
+                if (toqueRapido && WaBot.ligado && !ToqueRapido.pronto()) ToqueRapido.ligar(app)
+                var rapido = toqueRapido && ToqueRapido.pronto()
                 // FF fechado = vai carregar do zero (o do dono leva ~20 s até o lobby); aberto no fundo = volta rápido
                 val pkg = ff(app) ?: run { estado = "Free Fire não instalado."; return@Thread }
                 val rodava = ffRodando(pkg)
@@ -548,7 +548,7 @@ object SalaBot {
                     val (bx, by) = if (p.arrasta) ponto(p.x2, p.y2, t.w, t.h, t.rot) else (ax to ay)
                     if (p.arrasta) marca(bx, by)
                     // 1º pela acessibilidade (na hora); se o Android não fizer, vai pelo ADB dali pra frente
-                    val foi = rapido && (if (p.arrasta) Toque.gesto(ax, ay, bx, by, p.dur.coerceIn(80, 3000)) else Toque.gesto(ax, ay))
+                    val foi = rapido && (if (p.arrasta) ToqueRapido.gesto(ax, ay, bx, by, p.dur.coerceIn(80, 3000)) else ToqueRapido.gesto(ax, ay))
                     if (rapido && !foi) { rapido = false; log("o toque rápido não foi no passo ${i + 1}: sigo pelo ADB") }
                     val r = if (foi) Adb.Res(true, "") else if (p.arrasta) Adb.exec("input swipe $ax $ay $bx $by ${p.dur.coerceIn(80, 3000)}", 8000)
                         else Adb.exec("input tap $ax $ay", 5000)
@@ -628,7 +628,7 @@ object SalaBot {
 
     /** print da tela pelo ADB, pequeno: imagem (pro leitor do celular) + JPEG em base64 (pro servidor) */
     private fun printTela(): Print? {
-        Toque.print()?.let { b ->
+        ToqueRapido.print()?.let { b ->
             return try {
                 val maior = maxOf(b.width, b.height)
                 val esc = if (maior > 1600) 1600f / maior else 1f

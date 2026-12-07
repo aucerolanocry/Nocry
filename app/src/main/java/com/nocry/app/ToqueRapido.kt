@@ -22,14 +22,14 @@ import java.util.concurrent.TimeUnit
  * É separado do KeyService (o de todo mundo) pra quem não usa o bot não ver permissão de gesto/print.
  */
 class ToqueService : AccessibilityService() {
-    override fun onServiceConnected() { Toque.inst = this; NLog.add("sala", "toques rápidos ligados (acessibilidade NOCRY Toques)") }
+    override fun onServiceConnected() { ToqueRapido.inst = this; NLog.add("sala", "toques rápidos ligados (acessibilidade NOCRY Toques)") }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
-    override fun onUnbind(intent: android.content.Intent?): Boolean { if (Toque.inst === this) Toque.inst = null; return super.onUnbind(intent) }
-    override fun onDestroy() { if (Toque.inst === this) Toque.inst = null; super.onDestroy() }
+    override fun onUnbind(intent: android.content.Intent?): Boolean { if (ToqueRapido.inst === this) ToqueRapido.inst = null; return super.onUnbind(intent) }
+    override fun onDestroy() { if (ToqueRapido.inst === this) ToqueRapido.inst = null; super.onDestroy() }
 }
 
-object Toque {
+object ToqueRapido {
     @Volatile var inst: ToqueService? = null
     private val fio by lazy { HandlerThread("nocry-toque").also { it.start() } }
     private val h by lazy { Handler(fio.looper) }

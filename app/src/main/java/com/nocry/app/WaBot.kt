@@ -198,7 +198,7 @@ object WaBot {
                 "[ -n \"\$u\" ] && cmd netpolicy add restrict-background-whitelist \$u </dev/null >/dev/null 2>&1; " +
                 "echo \"TRAVA=\$(settings get global settings_enable_monitor_phantom_procs)\"", 20000)
             val ok = r.out.contains("TRAVA=false")
-            if (SalaBot.toqueRapido && !Toque.pronto()) Toque.ligar(c)
+            if (SalaBot.toqueRapido && !ToqueRapido.pronto()) ToqueRapido.ligar(c)
             if (!blindouUmaVez || !ok) log(if (ok) "deixei o Termux livre no fundo (o Android não fecha mais o bot)" else "não consegui soltar o Termux no fundo: ${r.out.take(120)}")
             blindouUmaVez = true
         } catch (_: Throwable) {}
@@ -223,8 +223,8 @@ object WaBot {
         NocryService.sync(c)
         log(if (on) "bot ligado" else "bot desligado")
         // toques rápidos do bot de sala (acessibilidade "NOCRY Toques"): só existem com o bot ligado
-        if (on) Bg.io { garantir(c); blindar(c, true); if (SalaBot.toqueRapido) Toque.ligar(c); iniciar(c, "você ligou") }
-        else Bg.io { Toque.desligar(c) }
+        if (on) Bg.io { garantir(c); blindar(c, true); if (SalaBot.toqueRapido) ToqueRapido.ligar(c); iniciar(c, "você ligou") }
+        else Bg.io { ToqueRapido.desligar(c) }
     }
 
     /** guarda o número e pede um código novo de 8 letras. Devolve o erro, ou null se deu certo */
@@ -554,7 +554,7 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
     private var mais = false
 
     override fun key(): String =
-        "$abaVista|${WaBot.versao}|${WaBot.estado}|${WaBot.codigo}|${WaBot.vivo()}|${WaBot.temPermissao(act)}|${Toque.pronto()}|" +
+        "$abaVista|${WaBot.versao}|${WaBot.estado}|${WaBot.codigo}|${WaBot.vivo()}|${WaBot.temPermissao(act)}|${ToqueRapido.pronto()}|" +
             "${SalaBot.versao}|${SalaBot.rodando}|${SalaBot.gravando}|${SalaBot.estado}"
 
     override fun aoMostrar() {
@@ -720,10 +720,10 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
             Ui.item(c, "Senha da sala", "a que o app digita nos passos marcados", R.drawable.ic_key, SalaBot.senha.ifEmpty { "nenhuma" }) {
                 Ui.dialogTexto(act, "SENHA DA SALA", "ex.: 55") { s -> SalaBot.senha = s.trim() }
             },
-            Ui.item(c, "Toques rápidos", if (Toque.pronto()) "ligados: toca e tira print sem o ADB" else "ligam sozinhos com o bot do WhatsApp ligado",
+            Ui.item(c, "Toques rápidos", if (ToqueRapido.pronto()) "ligados: toca e tira print sem o ADB" else "ligam sozinhos com o bot do WhatsApp ligado",
                 R.drawable.ic_bolt, if (SalaBot.toqueRapido) "sim" else "não") {
                 SalaBot.toqueRapido = !SalaBot.toqueRapido
-                if (SalaBot.toqueRapido && WaBot.ligado) Bg.io { Toque.ligar(c) } else if (!SalaBot.toqueRapido) Bg.io { Toque.desligar(c) }
+                if (SalaBot.toqueRapido && WaBot.ligado) Bg.io { ToqueRapido.ligar(c) } else if (!SalaBot.toqueRapido) Bg.io { ToqueRapido.desligar(c) }
             },
             Ui.item(c, "Velocidade dos toques", "se o FF não acompanhar, deixe mais devagar", R.drawable.ic_sliders, SalaBot.nomesVelocidade[SalaBot.velocidade]) {
                 Ui.dialogEscolha(act, "VELOCIDADE DOS TOQUES", listOf(
