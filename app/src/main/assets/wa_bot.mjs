@@ -34,7 +34,7 @@ trava.listen(CFG.porta + 1, '127.0.0.1')
 
 let config = { ligado: true, numero: '', grupos: [], versao: 0, sair: false }
 async function lerConfig() {
-  try { config = await nocry('/config?v=' + VERSAO) } catch { /* NOCRY fechado: tenta de novo */ }
+  try { config = await nocry('/config?v=' + VERSAO + '&a=' + (aberto ? 1 : 0)) } catch { /* NOCRY fechado: tenta de novo */ }
   return config
 }
 
@@ -53,7 +53,8 @@ let ultimaLista = 0              // pedir a lista toda de grupos é caro: o What
 const dorme = (ms) => new Promise(r => setTimeout(r, ms))
 
 async function grupoMeta(jid) {
-  const c = metaCache.get(jid)
+  let c = metaCache.get(jid)
+  if (c && !Array.isArray(c.meta?.participants)) { metaCache.delete(jid); c = undefined }   // sem a lista de pessoas: pede de novo
   if (c && Date.now() - c.em < 60_000) return c.meta
   try {
     const meta = await sock.groupMetadata(jid)
@@ -89,7 +90,7 @@ async function mandarGrupos() {
 }
 
 function ehAdm(meta, quem, alt) {
-  const p = meta.participants.find(x =>
+  const p = (meta?.participants || []).find(x =>
     [x.id, x.lid, x.phoneNumber].some(a => a && ((quem && areJidsSameUser(a, quem)) || (alt && areJidsSameUser(a, alt)))))
   return !!p && (p.admin === 'admin' || p.admin === 'superadmin')
 }
@@ -285,22 +286,35 @@ function pedidoDeSala(txt) {
   return [...new Set(resto.match(/[a-z]+[0-9]+/g))].sort().join('')
 }
 
+const nomeGrupo = (jid) => nomes.get(jid) || metaCache.get(jid)?.meta?.subject || 'sem nome'
+let ultimoIlegivel = 0
+
 async function tratar(m) {
   const jid = m.key?.remoteJid
   if (!jid || !isJidGroup(jid)) return
-  if (!(config.grupos || []).includes(jid)) return
+  const liberado = (config.grupos || []).includes(jid)
+  // mensagem que o WhatsApp ainda não deixou o bot ler (falta a chave): avisa no registro (o WhatsApp manda de novo)
+  if (liberado && !m.message && m.messageStubType === 2 && Date.now() - ultimoIlegivel > 60_000) {
+    ultimoIlegivel = Date.now()
+    log(`chegou uma mensagem no grupo ${nomeGrupo(jid)} que o bot ainda não conseguiu ler (o WhatsApp manda de novo)`)
+    return
+  }
   const c = normalizeMessageContent(m.message)
   const modelo = pedidoDeSala(c?.conversation || c?.extendedTextMessage?.text || '')
   if (modelo === null) return
-  if (jaVi(jid + '|' + (m.key.id || ''))) return      // esse .cs já foi atendido
+  if (jaVi(jid + '|' + (m.key.id || ''))) return      // esse .cs já foi atendido (o WhatsApp entregou de novo)
+  if (!liberado) { log(`recebi um .cs no grupo ${nomeGrupo(jid)}, mas ele não está liberado no NOCRY`); return }
   const quando = Number(m.messageTimestamp || 0) * 1000
-  if (quando && Date.now() - quando > 120_000) return      // mensagem velha (chegou depois de reconectar): ignora
+  if (quando && Date.now() - quando > 120_000) {
+    log(`ignorei um .cs antigo no grupo ${nomeGrupo(jid)} (de ${Math.round((Date.now() - quando) / 60_000)} min atrás)`)
+    return
+  }
   const quem = m.key.participant || (m.key.fromMe && sock.user?.id ? jidNormalizedUser(sock.user.id) : null)
   const alt = m.key.participantAlt
   if (!m.key.fromMe) {
     let meta
     try { meta = await grupoMeta(jid) } catch (e) { log('não consegui ver os ADMs: ' + e.message); return }
-    if (!ehAdm(meta, quem, alt)) return      // não é ADM: ignora calado
+    if (!ehAdm(meta, quem, alt)) { log(`ignorei o .cs de ${arroba(quem)} no grupo ${nomeGrupo(jid)}: não é ADM`); return }
   }
   const p = { jid, m, quem, modelo, vant: modelo ? modelo.match(/[a-z]+[0-9]+/g).map(x => x.toUpperCase()).join(' · ') : '', chave: null }
   if (fila.length >= 3) { await enviar(jid, msgFilaCheia(), m); return }
@@ -366,7 +380,8 @@ async function conectar() {
   })
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     for (const m of messages) {
-      if (type !== 'notify' && !(type === 'append' && m.key?.fromMe)) continue
+      // "append" = chegou enquanto o bot estava conectando: atende também se tiver menos de 2 min
+      if (type !== 'notify' && type !== 'append') continue
       try { await tratar(m) } catch (e) { log('erro: ' + e.message) }
     }
   })

@@ -53,6 +53,8 @@ object WaBot {
     @Volatile private var ultimaPartida = 0L
     @Volatile private var ultimaBlindagem = 0L
     @Volatile private var ultimaTroca = 0L
+    /** o dono ligou o bot agora: quando conectar no WhatsApp, avisa no celular que já pode mandar o .cs */
+    @Volatile private var avisarPronto = 0L
     @Volatile private var versaoBot: String? = null
 
     /** "versão" do bot que veio nesta versão do NOCRY (sha1 do arquivo): o bot manda a dele em /config?v= */
@@ -223,8 +225,11 @@ object WaBot {
         NocryService.sync(c)
         log(if (on) "bot ligado" else "bot desligado")
         // toques rápidos do bot de sala (acessibilidade "NOCRY Toques"): só existem com o bot ligado
-        if (on) Bg.io { garantir(c); blindar(c, true); if (SalaBot.toqueRapido) ToqueRapido.ligar(c); iniciar(c, "você ligou") }
-        else Bg.io { ToqueRapido.desligar(c) }
+        // o bot liga no Termux na hora; soltar o Termux no fundo e os toques rápidos (pelo ADB, podem demorar) vêm depois
+        if (on) {
+            avisarPronto = System.currentTimeMillis()
+            Bg.io { garantir(c); iniciar(c, "você ligou"); blindar(c, true); if (SalaBot.toqueRapido && !ToqueRapido.pronto()) ToqueRapido.ligar(c) }
+        } else { avisarPronto = 0L; Bg.io { ToqueRapido.desligar(c) } }
     }
 
     /** guarda o número e pede um código novo de 8 letras. Devolve o erro, ou null se deu certo */
@@ -320,10 +325,14 @@ object WaBot {
             when (partes[0] + " " + caminho) {
                 "GET /instalar" -> responder(k, 200, "text/plain; charset=utf-8", scriptInstalar())
                 "GET /bot.mjs" -> responder(k, 200, "text/javascript; charset=utf-8", asset("wa_bot.mjs"))
-                "GET /config" -> json(k, JSONObject().put("ligado", ligado && !trocarBot(alvo)).put("numero", numero)
+                "GET /config" -> {
+                    // o bot conta a cada 10 s se está conectado no WhatsApp (se o NOCRY reabriu, o status volta certo)
+                    if (alvo.substringAfter('?', "").split('&').contains("a=1") && estado != "conectado") recebeEstado(JSONObject().put("estado", "conectado"))
+                    json(k, JSONObject().put("ligado", ligado && !trocarBot(alvo)).put("numero", numero)
                     .put("grupos", JSONArray(gruposLigados().toList())).put("versao", versaoNumero).put("sair", sair)
                     .put("msg", JSONObject().put("regras", regras).put("marcarTodos", marcarTodos).put("copiar", copiarSeparado))
                     .put("pendentes", pendentes.size))
+                }
                 "POST /estado" -> { recebeEstado(j); json(k, JSONObject().put("ok", true)) }
                 "POST /grupos" -> { recebeGrupos(j); json(k, JSONObject().put("ok", true)) }
                 "POST /log" -> { j.optString("msg").takeIf { it.isNotBlank() }?.let { log(it.take(300)) }; json(k, JSONObject().put("ok", true)) }
@@ -388,10 +397,15 @@ object WaBot {
             }
             "conectado" -> {
                 codigo = ""
-                if (!pareado) log("conectado no WhatsApp")
                 pareado = true
                 j.optString("eu").takeIf { it.isNotEmpty() }?.let { Prefs.extraTxt("wa_eu", it) }
                 apagaNotif()
+                // o dono acabou de ligar: avisa que já pode mandar o .cs
+                val desde = avisarPronto
+                if (desde > 0 && System.currentTimeMillis() - desde < 5 * 60_000 && c != null) {
+                    avisarPronto = 0L
+                    Comunidade.notifica(c, ID_NOTIF, "Bot do WhatsApp pronto ✅", "Já pode mandar o .cs no grupo.", "wabot")
+                }
             }
             "saiu" -> {
                 codigo = ""
@@ -416,7 +430,7 @@ object WaBot {
                 if (!pareado) { ligado = false; c?.let { NocryService.sync(it) } }
             }
         }
-        if (e != antes && e !in setOf("codigo", "conectado", "saiu", "instalado", "erro", "ligando")) log("bot: ${textoEstado()}")
+        if (e != antes && e !in setOf("codigo", "saiu", "instalado", "erro")) log("bot: ${textoEstado()}")
         versao++
     }
 
@@ -514,6 +528,7 @@ object WaBot {
         e.contains("bloqueou os toques") -> "o celular bloqueou os toques"
         e.contains("não ficou deitado") -> "o FF não abriu direito"
         e.contains("não chegou no lobby") -> "o FF não chegou no lobby"
+        e.contains("saiu da tela") -> "o FF saiu da tela no meio e não voltou"
         e.contains("Não achei o ID") -> "os toques não chegaram na sala (o dono precisa conferir)"
         e.contains("internet", true) -> "sem internet pra ler o ID"
         e.contains("print") -> "não consegui ver a tela"
@@ -526,12 +541,12 @@ object WaBot {
     fun textoEstado(): String = when (estado) {
         "instalando" -> "Instalando no Termux" + (if (msg.isNotEmpty()) ": $msg" else "...")
         "instalado" -> "Instalado. Ligando o bot..."
-        "ligando" -> "Ligando o bot..."
+        "ligando" -> "Abriu no Termux, conectando no WhatsApp..."
         "pedindo" -> "Pedindo o código pro WhatsApp (até 20 s)..."
         "codigo" -> "Código pronto. Digite no WhatsApp."
         "codigo_expirou" -> "O código venceu. Toque em gerar código de novo."
         "sem_numero" -> "Falta o seu número."
-        "conectado" -> "Conectado no WhatsApp."
+        "conectado" -> "Conectado no WhatsApp: pronto pro .cs."
         "reconectando" -> "Reconectando no WhatsApp..."
         "saiu" -> "O bot saiu do WhatsApp."
         "desligado" -> "Bot desligado."
@@ -611,12 +626,14 @@ class WaBotScreen(a: MainActivity, abaInicial: Int = 0) : Screen(a) {
         val pareado = WaBot.pareado || demo
         val st = when {
             demo -> "Ligado e conectado no WhatsApp."
-            pareado && WaBot.ligado && WaBot.vivo() -> "Ligado e conectado no WhatsApp" + (if (WaBot.eu.isNotEmpty()) " (${WaBot.eu})" else "") + "."
+            pareado && WaBot.ligado && WaBot.vivo() && WaBot.estado == "conectado" ->
+                "Pronto: conectado no WhatsApp" + (if (WaBot.eu.isNotEmpty()) " (${WaBot.eu})" else "") + ". Já pode mandar o .cs."
+            pareado && WaBot.ligado && WaBot.vivo() -> "Conectando no WhatsApp... espere aparecer \"Pronto\" pra mandar o .cs."
             pareado && WaBot.ligado -> "Ligando o bot no Termux..."
             pareado -> "Bot desligado."
             else -> WaBot.textoEstado().ifEmpty { "Falta conectar no seu WhatsApp." }
         }
-        add(Ui.dica(c, st, if (pareado && (WaBot.vivo() || demo)) Ui.Dica.OK else if (WaBot.estado == "erro") Ui.Dica.AVISO else Ui.Dica.INFO), 14)
+        add(Ui.dica(c, st, if (pareado && ((WaBot.vivo() && WaBot.estado == "conectado") || demo)) Ui.Dica.OK else if (WaBot.estado == "erro") Ui.Dica.AVISO else Ui.Dica.INFO), 14)
         if (!WaBot.temPermissao(c) && !demo)
             add(Ui.row(c, "Deixar o NOCRY ligar o bot", "ele liga e religa o bot sozinho, sem abrir o Termux", R.drawable.ic_key) { pedirPermissao() }, 10)
 

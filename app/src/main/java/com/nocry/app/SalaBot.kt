@@ -220,6 +220,20 @@ object SalaBot {
 
     private fun log(m: String) { try { NLog.add("sala", m) } catch (_: Throwable) {} }
 
+    /**
+     * o FF saiu da frente no meio da sala (o dono foi pro WhatsApp, abriu outro app...): abre ele de novo e espera
+     * voltar deitado. Devolve se voltou
+     */
+    private fun trazerFF(c: Context, porAdb: Boolean, esperaMs: Long = 6000): Boolean {
+        abrirFF(c, porAdb)
+        val fim = SystemClock.uptimeMillis() + esperaMs
+        while (rodando && SystemClock.uptimeMillis() < fim) {
+            try { Thread.sleep(300) } catch (_: Throwable) {}
+            if (tela(c).deitada) return true
+        }
+        return tela(c).deitada
+    }
+
     // ---------------------------------------------------------------- tela do aparelho
     private class Toque(val dev: String, val nome: String, val maxX: Int, val maxY: Int)
 
@@ -486,7 +500,8 @@ object SalaBot {
             try {
                 if (!Adb.ensure(app)) { estado = "O ADB não está ligado. Ligue na Conexão primeiro."; return@Thread }
                 // toques e print rápidos (acessibilidade "NOCRY Toques"): só com o bot do WhatsApp ligado
-                if (toqueRapido && WaBot.ligado && !ToqueRapido.pronto()) ToqueRapido.ligar(app)
+                // se caiu (ex.: o celular reiniciou), liga por trás enquanto o FF abre: não atrasa a sala
+                if (toqueRapido && WaBot.ligado && !ToqueRapido.pronto()) Thread { try { ToqueRapido.ligar(app) } catch (_: Throwable) {} }.also { it.isDaemon = true }.start()
                 var rapido = toqueRapido && ToqueRapido.pronto()
                 // FF fechado = vai carregar do zero (o do dono leva ~20 s até o lobby); aberto no fundo = volta rápido
                 val pkg = ff(app) ?: run { estado = "Free Fire não instalado."; return@Thread }
@@ -501,12 +516,25 @@ object SalaBot {
                 if (ref != null) {
                     // tem a foto do lobby: começa assim que a tela bater com ela (2 vezes seguidas, pra não pegar transição)
                     estado = "esperando o lobby do FF..."; versao++
-                    val limite = t0 + if (rodava) 30_000 else 90_000
+                    var limite = t0 + if (rodava) 30_000 else 90_000
                     var seguidas = 0
                     var melhor = 0f
+                    var foraDesde = 0L       // desde quando o FF não está na tela (deitado)
+                    var ultimaVolta = 0L
+                    var voltas = 0
                     val linhaDoTempo = StringBuilder()   // borda/tudo em % a cada olhada: no registro dá pra ver por que demorou
                     while (rodando && SystemClock.uptimeMillis() < limite) {
                         t = tela(app)
+                        if (!t.deitada) {
+                            val agora = SystemClock.uptimeMillis()
+                            if (foraDesde == 0L) foraDesde = agora
+                            if (agora - foraDesde >= 2500 && agora - ultimaVolta >= 4000) {
+                                ultimaVolta = agora; voltas++
+                                if (voltas == 1) log("o FF saiu da tela esperando o lobby: trouxe de volta")
+                                abrirFF(app, porAdb)
+                                limite = minOf(maxOf(limite, agora + 20_000), t0 + 120_000)
+                            }
+                        } else foraDesde = 0L
                         val a = if (t.deitada) amostra() else null
                         val pb = if (a != null) parecido(a, ref, BORDA) else 0f
                         val pt = if (a != null) parecido(a, ref) else 0f
@@ -532,9 +560,12 @@ object SalaBot {
                     estado = "esperando o FF abrir..."; versao++
                     t = tela(app); frente = ffNaFrente()
                     val limite = SystemClock.uptimeMillis() + 25_000
+                    var foraVezes = 0
                     while ((!t.deitada || !frente) && rodando && SystemClock.uptimeMillis() < limite) {
                         Thread.sleep(1000)
                         t = tela(app); frente = ffNaFrente()
+                        // 3 s sem o FF na frente: abre ele de novo
+                        if (!t.deitada || !frente) { if (++foraVezes % 3 == 0) abrirFF(app, porAdb) } else foraVezes = 0
                     }
                     if (!rodando) { estado = "Parado."; return@Thread }
                     if (!t.deitada) {
@@ -545,6 +576,7 @@ object SalaBot {
                     }
                     antesDosToques = amostra()
                 }
+                if (!rapido && toqueRapido && ToqueRapido.pronto()) rapido = true   // ligou enquanto o FF abria
                 val fisica = Adb.exec("wm size", 5000).out.lines().filter { it.contains("size") }.joinToString(" · ") { it.trim() }
                 val tToques = SystemClock.uptimeMillis()
                 log("criar sala (${nomeModelo(modelo)}): toques ${if (rapido) "rápidos" else "pelo ADB"}, esperou ${(SystemClock.uptimeMillis() - t0) / 1000} s (${if (ref != null) "pela foto do lobby" else "tempo fixo"}, FF ${if (jaNaFrente) "na frente" else if (rodava) "no fundo" else "fechado"}), tela ${t.w}x${t.h}, giro ${t.rot}, ${l.size} passos ($fisica)")
@@ -553,7 +585,24 @@ object SalaBot {
                     if (i > 0) Thread.sleep(espera(p.espera))
                     estado = "passo ${i + 1} de ${l.size}"; versao++
                     // lê de novo a cada passo: se o celular virou pro outro lado, o toque acompanha
-                    val agora = tela(app)
+                    var agora = tela(app)
+                    if (!agora.deitada) {
+                        // o FF saiu da tela: traz de volta antes de tocar (senão o toque cai no WhatsApp ou em outro app)
+                        log("o FF saiu da tela no passo ${i + 1}: trouxe de volta antes de tocar")
+                        estado = "o FF saiu da tela: trazendo de volta..."; versao++
+                        var voltou = false
+                        for (tent in 1..3) { if (trazerFF(app, porAdb)) { voltou = true; break } }
+                        if (!rodando) { estado = "Parado."; return@Thread }
+                        if (!voltou) {
+                            log("o FF não voltou pra tela · ${foco()}")
+                            guardaPrintFim(app)
+                            estado = "O FF saiu da tela no meio dos toques e não voltou. Deixe o FF na frente enquanto a sala é criada."
+                            return@Thread
+                        }
+                        Thread.sleep(1500)   // o FF redesenha a tela antes do toque
+                        agora = tela(app)
+                        estado = "passo ${i + 1} de ${l.size}"; versao++
+                    }
                     if (agora.deitada) t = agora
                     val (ax, ay) = ponto(p.x1, p.y1, t.w, t.h, t.rot)
                     marca(ax, ay)
@@ -584,13 +633,21 @@ object SalaBot {
                 Thread.sleep(if (velocidade == 0) 2500 else 900)
                 estado = "lendo o ID na tela..."; versao++
                 val tp = SystemClock.uptimeMillis()
-                val limiteLer = tp + if (velocidade == 0) 8000 else 6000
+                var limiteLer = tp + if (velocidade == 0) 8000 else 6000
+                var voltasLer = 0
                 var pr: Print? = null
                 var anterior: String? = null
                 var visto: String? = null      // o último número que o leitor achou (mesmo sem confirmar)
                 var confirmado: String? = null
                 var prints = 0
                 while (rodando) {
+                    if (!tela(app).deitada && voltasLer < 2) {
+                        voltasLer++
+                        log("o FF saiu da tela na hora de ler o ID: trouxe de volta")
+                        if (trazerFF(app, porAdb)) { Thread.sleep(800); limiteLer = maxOf(limiteLer, SystemClock.uptimeMillis() + 4000) }
+                        anterior = null
+                        continue
+                    }
                     val p = printTela() ?: break
                     pr = p; prints++
                     val l = lerIdNoCelular(p.cheio)
