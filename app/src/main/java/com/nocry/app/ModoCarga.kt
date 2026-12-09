@@ -38,10 +38,20 @@ object ModoCarga {
     /** a density está trocada agora (pelo modo carregador) */
     fun trocada(): Boolean = Prefs.densOrig != null
     fun ocupado(): Boolean = trabalhando.get()
-    /** density normal do celular (sem ADB) */
-    fun normal(): Int = DisplayMetrics.DENSITY_DEVICE_STABLE
+    /**
+     * a density normal DELE (sem ADB): sem troca, é a de agora (pode ser uma que ele mesmo pôs); trocada, é a
+     * guardada antes de trocar ("reset" = a de fábrica)
+     */
+    fun normal(c: Context): Int {
+        val o = Prefs.densOrig
+        return when {
+            o == null -> agora(c)
+            o == "reset" -> DisplayMetrics.DENSITY_DEVICE_STABLE
+            else -> o.toIntOrNull() ?: DisplayMetrics.DENSITY_DEVICE_STABLE
+        }
+    }
     /** density em uso agora (sem ADB) */
-    fun agora(c: Context): Int = try { c.applicationContext.resources.configuration.densityDpi } catch (_: Throwable) { normal() }
+    fun agora(c: Context): Int = try { c.applicationContext.resources.configuration.densityDpi } catch (_: Throwable) { DisplayMetrics.DENSITY_DEVICE_STABLE }
 
     /** troca na fila, uma de cada vez (não deixa duas mexerem na tela ao mesmo tempo) */
     private fun roda(b: () -> Unit) {
@@ -68,7 +78,7 @@ object ModoCarga {
         prevPlug = Power.plugged(c)
         falhas = 0; esperaAte = 0L
         Prefs.mcAtivo = true
-        log("modo carregador ligado: density ${Prefs.mcDens} · ${Prefs.mcCyclesTotal}x · FF ${Prefs.mcFf} (normal ${normal()})")
+        log("modo carregador ligado: density ${Prefs.mcDens} · ${Prefs.mcCyclesTotal}x · FF ${Prefs.mcFf} (normal ${normal(c)})")
         NocryService.sync(c)
         avisa()
         return ""
@@ -233,7 +243,7 @@ class ModoCargaScreen(a: MainActivity) : Screen(a) {
         cabecalho("Modo carregador", "Ligou o carregador: troca a density e abre o Free Fire. Tirou: volta ao normal.")
         val ativo = Prefs.mcAtivo
         val trocada = ModoCarga.trocada()
-        val normal = ModoCarga.normal()
+        val normal = ModoCarga.normal(c)
         val agora = ModoCarga.agora(c)
         val total = Prefs.mcCyclesTotal
         val vez = (Prefs.mcCycles + 1).coerceAtMost(total)
