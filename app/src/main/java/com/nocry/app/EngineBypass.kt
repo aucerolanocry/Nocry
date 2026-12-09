@@ -135,6 +135,25 @@ object EngineBypass {
         }
     }
 
+    /**
+     * botão "reaplicar a pasta agora": põe a suja no jogo de novo, mesmo já aplicada, sem mexer no gatilho.
+     * 0 = aplicou · 1 = o ADB não respondeu · 2 = o ADB ok, mas não aplicou (a pasta pode não estar instalada)
+     */
+    fun reaplicarAgora(): Int = esperando("aplicando") {
+        when {
+            !Adb.ensure(Sys.app) -> 1
+            Config.aplicar(Prefs.bypassFf, Prefs.bypassTipo) -> {
+                Prefs.bypassMark = true
+                try { Rank.contaBypass() } catch (_: Throwable) {}
+                NLog.add("bypass", "reaplicado agora (botão): ${Prefs.bypassFf} · ${Prefs.bypassTipo}")
+                Notif.evento(Sys.app, "BYPASS REAPLICADO", "Coloquei a pasta de novo no ${ffNome()}.", Notif.Efeito.LIGOU)
+                NocryService.sync(Sys.app)
+                0
+            }
+            else -> 2
+        }
+    }
+
     fun iniciarVolume() {
         Prefs.bypassVolAtivo = true
         cu = 0; cd = 0; lu = 0L; ld = 0L

@@ -119,6 +119,23 @@ class BypassScreen(a: MainActivity) : Screen(a) {
             }
         }, 18)
 
+        if (ativo) {
+            add(Ui.button(c, if (trabalho == "aplicando") "reaplicando..." else "reaplicar a pasta agora", Ui.Kind.GHOST, R.drawable.ic_shield) {
+                if (mexendo) return@button
+                mexendo = true
+                redesenha()
+                Bg.run({ EngineBypass.reaplicarAgora() }) { rc ->
+                    mexendo = false
+                    Ui.toast(act, when (rc) {
+                        0 -> "PASTA APLICADA DE NOVO"
+                        1 -> "CONECTE O ADB PRIMEIRO (TELA DE CONEXÃO)"
+                        else -> "NÃO DEU — A PASTA PODE NÃO ESTAR INSTALADA (VEJA EM INSTALAR RECURSOS)"
+                    })
+                    redesenha()
+                }
+            }, 10)
+        }
+
         if (Prefs.bypassMark) {
             add(Ui.button(c, if (EngineBypass.trabalhando == "restaurando") "restaurando..." else "restaurar padrão agora", Ui.Kind.GHOST, R.drawable.ic_stop) {
                 if (mexendo) return@button
