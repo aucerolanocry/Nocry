@@ -42,9 +42,9 @@ object Engine {
     }
 
     // ======================= MODOS QUE SAÍRAM =======================
-    /** tem sobra dos modos que saíram (toque via volume, toque via carregador, modo carregador) pra desfazer? */
+    /** tem sobra dos modos que saíram (toque via volume, toque via carregador) pra desfazer? (o modo carregador voltou: ModoCarga) */
     fun temModoAntigo(): Boolean =
-        Prefs.volAtivo || Prefs.cargaAtivo || Prefs.mcAtivo || Prefs.markVol || Prefs.markCarga || Prefs.densOrig != null
+        Prefs.volAtivo || Prefs.cargaAtivo || Prefs.markVol || Prefs.markCarga
 
     /**
      * Toque via volume, toque via carregador e modo carregador saíram do app. Quem atualizou com algum
@@ -54,21 +54,16 @@ object Engine {
     fun desligarModosAntigos(): Boolean {
         if (!temModoAntigo()) return true
         synchronized(lock) {
-            if (Prefs.volAtivo || Prefs.cargaAtivo || Prefs.mcAtivo) {
+            if (Prefs.volAtivo || Prefs.cargaAtivo) {
                 Prefs.volAtivo = false
                 Prefs.cargaAtivo = false
-                Prefs.mcAtivo = false
                 Prefs.cargaRep = 0
-                Prefs.mcCycles = 0
-                NLog.add("servico", "toque via volume/carregador e modo carregador saíram do app: desligados")
+                NLog.add("servico", "toque via volume/carregador saíram do app: desligados")
             }
             if (Prefs.markVol || Prefs.markCarga) {
                 // o toque rápido tinha ficado ligado por eles. Se o modo competitivo está ligado, ele cuida
                 val ok = Prefs.compOrig != null || Toque.aplica("normal", null) != 1
                 if (ok) { Prefs.markVol = false; Prefs.markCarga = false }
-            }
-            if (Prefs.densOrig != null && Adb.ensure(app)) {
-                if (MC.densOff()) NLog.add("servico", "a tela do modo carregador voltou ao normal")
             }
         }
         NocryService.sync(app)
@@ -84,6 +79,7 @@ object Engine {
         if (Prefs.bypassVolAtivo) l.add("BYPASS VOLUME · $estadoBypass")
         Sniper.resumo().takeIf { it.isNotEmpty() }?.let { l.add(it) }
         if (WaBot.ligado) l.add("BOT DO WHATSAPP")
+        if (Prefs.mcAtivo) l.add("MODO CARREGADOR")
         return if (l.isEmpty()) "nada ligado" else l.joinToString(" · ")
     }
 }

@@ -374,6 +374,8 @@ object SalaBot {
             val amostra = ArrayList<String>()
             try {
                 if (!Adb.ensure(app)) { estado = "O ADB não está ligado. Ligue na Conexão primeiro."; return@Thread }
+                // density trocada pelo modo carregador: os toques são gravados e repetidos na normal, volta antes
+                if (ModoCarga.trocada()) log(if (ModoCarga.voltarAoNormal(app, desligarModo = false)) "voltei a density ao normal antes da sala" else "não consegui voltar a density ao normal antes da sala")
                 val t = acharToque() ?: run { estado = "Não achei a tela de toque deste celular no ADB."; log("getevent -lp não mostrou tela de toque"); return@Thread }
                 devToque = t.dev
                 log("tela de toque: ${t.nome} (${t.dev}) max ${t.maxX}x${t.maxY}")
@@ -499,6 +501,8 @@ object SalaBot {
             var res: JSONObject? = null
             try {
                 if (!Adb.ensure(app)) { estado = "O ADB não está ligado. Ligue na Conexão primeiro."; return@Thread }
+                // density trocada pelo modo carregador: os toques são gravados e repetidos na normal, volta antes
+                if (ModoCarga.trocada()) log(if (ModoCarga.voltarAoNormal(app, desligarModo = false)) "voltei a density ao normal antes da sala" else "não consegui voltar a density ao normal antes da sala")
                 // toques e print rápidos (acessibilidade "NOCRY Toques"): só com o bot do WhatsApp ligado
                 // se caiu (ex.: o celular reiniciou), liga por trás enquanto o FF abre: não atrasa a sala
                 if (toqueRapido && WaBot.ligado && !ToqueRapido.pronto()) Thread { try { ToqueRapido.ligar(app) } catch (_: Throwable) {} }.also { it.isDaemon = true }.start()

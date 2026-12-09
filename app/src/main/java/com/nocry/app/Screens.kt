@@ -608,15 +608,15 @@ class HomeScreen(a: MainActivity) : Screen(a) {
                 add(Ui.faixaAviso(c, if (dias <= 0) "Sua key vence hoje" else "Sua key vence em $dias ${if (dias == 1) "dia" else "dias"}", "renovar") { act.abre(LojaScreen(act)) }, 12)
             }
         }
-        // a tela ficou alterada pelo modo carregador (que saiu do app)
+        // a density está trocada pelo modo carregador: atalho pra voltar ao normal
         if (Prefs.densOrig != null) {
             val aviso = Ui.dica(c, if (voltandoTela) "Voltando a tela ao normal..." else
-                "A tela ficou alterada pelo modo carregador, que saiu do app. Toque aqui pra voltar ao normal (precisa do ADB).", Ui.Dica.AVISO)
+                "A density está trocada pelo modo carregador. Toque aqui pra voltar ao normal (precisa do ADB).", Ui.Dica.AVISO)
             Ui.clique(aviso) {
                 if (voltandoTela) return@clique
                 voltandoTela = true
                 redesenha()
-                Bg.run({ Engine.desligarModosAntigos() }) { ok ->
+                Bg.run({ ModoCarga.voltarAoNormal(Sys.app, true) }) { ok ->
                     voltandoTela = false
                     Ui.toast(act, if (ok) "A TELA VOLTOU AO NORMAL" else "CONECTE O ADB E TOQUE DE NOVO")
                     redesenha()
@@ -1602,7 +1602,9 @@ class CompScreen(a: MainActivity) : Screen(a) {
         }
         add(Ui.grupo(c, "mais opções", listOf(
             Ui.item(c, "Ajustes do toque", "long ${Prefs.longOn} · multi ${Prefs.multiOn} (o que o modo competitivo usa)", R.drawable.ic_sliders) { act.abre(AjustesScreen(act)) },
-            Ui.item(c, "Testar agora", "liga e volta ao normal, mostrando o que o aparelho leu", R.drawable.ic_check) { act.abre(TestarScreen(act)) }
+            Ui.item(c, "Testar agora", "liga e volta ao normal, mostrando o que o aparelho leu", R.drawable.ic_check) { act.abre(TestarScreen(act)) },
+            Ui.item(c, "Modo carregador", if (Prefs.mcAtivo) "ativo · ligou o carregador = density ${Prefs.mcDens} + abre o FF" else "ligou o carregador = troca a density e abre o FF; tirou = volta",
+                R.drawable.ic_plug, if (Prefs.mcAtivo) "ativo" else null) { act.abre(ModoCargaScreen(act)) }
         )), 20)
     }
 }

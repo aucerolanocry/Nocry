@@ -550,6 +550,7 @@ class MainActivity : Activity() {
             "sorteio" -> SorteioScreen(this)
             "sala" -> WaBotScreen(this, 1)
             "wabot" -> WaBotScreen(this, i.getIntExtra("aba", 0))
+            "densidade" -> ModoCargaScreen(this)
             "galeria" -> GaleriaScreen(this)
             "revenda" -> RevendaScreen(this)
             "guia" -> GuiaScreen(this)
@@ -579,6 +580,14 @@ class MainActivity : Activity() {
 
     /** notificação dos extras (staff respondeu, evento novo, amigo chamou, fim de partida) */
     private fun abreExtra(nome: String?) {
+        // tocou na notificação "density trocada": volta ao normal na hora e mostra a tela do modo
+        if (nome == "densidade_voltar") {
+            Bg.run({ ModoCarga.voltarAoNormal(Sys.app, true) }) { ok ->
+                Ui.toast(this, if (ok) "A DENSITY VOLTOU AO NORMAL" else "O ADB NÃO RESPONDEU. VOLTA SOZINHA QUANDO ELE VOLTAR")
+            }
+            if (pilha.lastOrNull() !is ModoCargaScreen) abre(ModoCargaScreen(this))
+            return
+        }
         val t: Screen = when (nome) {
             "ajuda" -> AjudaScreen(this)
             "eventos" -> EventosScreen(this)

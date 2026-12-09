@@ -257,6 +257,8 @@ class NocryService : Service() {
             while (go) {
                 try {
                     EngineBypass.tick()
+                    // modo carregador: ligou = density + FF; tirou = volta ao normal (e a trava de segurança)
+                    ModoCarga.tick(applicationContext)
                     // vigia: se a limpeza do celular matar o app, o alarme religa em até 30 s
                     if (n % 10 == 0) SegundoPlano.vigiar(applicationContext)
                     if (n % 5 == 0) {

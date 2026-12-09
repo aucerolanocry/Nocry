@@ -115,6 +115,7 @@ shot 23_ajuda ajuda
 shot 42_wabot wabot
 shot 43_sala wabot 1
 shot 44_wamsg wabot 2
+shot 45_densidade densidade
 shot 24_caderno caderno
 shot 25_partidas partidas
 shot 27_eventos eventos

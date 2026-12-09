@@ -300,6 +300,10 @@ var bypassVolAtivo: Boolean
     var mcCyclesTotal: Int
         get() = gi("mc_cycles_total", 1, 1, 3)
         set(v) = pi("mc_cycles_total", v.coerceIn(1, 3))
+    /** a vez de agora trocou a density (tirar o carregador conta a vez). Fica guardado se o app fechar */
+    var mcVezAplicada: Boolean
+        get() = gb("mc_vez_aplicada")
+        set(v) = pb("mc_vez_aplicada", v)
     /** ja conectou o ADB pelo menos uma vez (ai da pra religar a depuracao sem fio sozinho) */
     var adbJaConectou: Boolean
         get() = sp.getBoolean("adb_ja_conectou", false)
@@ -570,7 +574,7 @@ var bypassVolAtivo: Boolean
 
     /** precisa do servico em primeiro plano? */
     fun precisaServico(): Boolean = otmAuto || bypassAtivo || bypassVolAtivo || Sniper.ligadoPref || (otmNivel == "full" && otmVigia) ||
-        lerNum("otm_pos_boot", 0L) == 1L || WaBot.ligado
+        lerNum("otm_pos_boot", 0L) == 1L || WaBot.ligado || mcAtivo || densOrig != null
 }
 
 /** Estado do carregador (sem ADB). */

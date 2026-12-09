@@ -382,6 +382,7 @@ object License {
 
     private fun desfaz() {
         try { Engine.desligarModosAntigos() } catch (_: Throwable) {}
+        try { ModoCarga.voltarAoNormal(Sys.app, true) } catch (_: Throwable) {}
         try { if (Comp.ligado()) Comp.desativar(true) } catch (_: Throwable) {}
         try { if (Prefs.otmAuto) OtmAuto.desligar() } catch (_: Throwable) {}
         // otimização ligada na mão também volta ao normal (sem a key o botão DESATIVAR some da tela)

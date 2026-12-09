@@ -147,13 +147,14 @@ object MC {
 
     /**
      * Sem registro (arquivos perdidos): so com o botao DESATIVAR e so se a tela esta mesmo numa density do modo carregador
-     * (a que voce escolheu ou 1500+), volta pra 600.
+     * (a que voce escolheu ou 1500+), volta pra density do aparelho.
      */
     fun recuperar(): Boolean {
         if (Prefs.densOrig != null) return true
         val atual = Sys.densAgora() ?: return false
         val n = atual.toIntOrNull() ?: return true
-        if (atual == Prefs.mcDens.toString() || n >= 1500) return Sys.densPoe("600")
+        // volta pra density do próprio aparelho (antes punha 600, que não é o normal de todo celular)
+        if (atual == Prefs.mcDens.toString() || n >= 1500) return Sys.densPoe("reset")
         return true
     }
 }
